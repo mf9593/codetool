@@ -133,6 +133,21 @@ object DesktopApps {
             install = BROWSER_INSTALL,
         ),
         DesktopApp(
+            // 模型可操作的可见 Chrome：专用 profile + CDP 9223。
+            // 不能用默认 profile——Chrome 136+ 要求非默认 user-data-dir 才允许远程调试；
+            // 也不能在合成器后台冷启动（没有 host surface，会 SIGTRAP）。
+            id = "chrome-debug",
+            name = "Chrome 调试",
+            cmd = "google-chrome",
+            iconRes = R.drawable.ic_browser_chrome,
+            args = "--ozone-platform=wayland --disable-gpu --disable-gpu-compositing " +
+                "--enable-unsafe-swiftshader --no-sandbox --disable-dev-shm-usage " +
+                "--user-data-dir=/root/.config/codetool-chrome-gui " +
+                "--remote-debugging-port=9223 --no-first-run --no-default-browser-check",
+            install = BROWSER_INSTALL,
+            note = "模型可操作",
+        ),
+        DesktopApp(
             id = "firefox",
             name = "Firefox",
             cmd = "firefox",
@@ -425,6 +440,37 @@ object DesktopApps {
         t.name = "codetool-$tag"
         t.start()
         return t
+    }
+
+    /**
+     * 轮询本地 HTTP 端口，确认 Chrome 调试的 CDP 9223 是否真的起来了。
+     * 用于「Chrome 调试」首次启动失败（合成器刚开/时序问题）时自动重试一次。
+     */
+    fun waitForHttp(port: Int, timeoutMs: Int): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                val c = (java.net.URL("http://127.0.0.1:$port/json/version")
+                    .openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 800
+                    readTimeout = 800
+                    requestMethod = "GET"
+                }
+                conn = c
+                if (c.responseCode in 200..299) return true
+            } catch (_: Throwable) {
+                // 端口还没起来 / 连接被拒，继续轮询
+            } finally {
+                runCatching { conn?.disconnect() }
+            }
+            try {
+                Thread.sleep(500)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
+        return false
     }
 
     /** 需要保活的长任务标签（应用安装等耗时操作）。 */

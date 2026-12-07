@@ -1274,6 +1274,10 @@ open class TawcCompositorActivity : Activity() {
 
     /** 在合成器里新开一个标签渲染该应用。 */
     private fun launchAppInTab(app: DesktopApp) {
+        if (app.id == "chrome-debug") {
+            launchChromeDebug(app)
+            return
+        }
         showDesktop(false)
         toast("启动 ${app.name}…")
         // 直接起容器进程（不走终端会话）：输出进 codetool.log，失败原因可查。
@@ -1292,6 +1296,34 @@ open class TawcCompositorActivity : Activity() {
             prefix + DesktopApps.launchLine(app)
         )
         FileLog.i(this, TAG, "launch ${app.name}: ${DesktopApps.launchLine(app)}")
+    }
+
+    /**
+     * 「Chrome 调试」：专用 profile + CDP 9223，模型可操作。
+     *
+     * 合成器刚打开时首次启动偶发 SIGSEGV/SIGTRAP（xkbcommon / host surface 时序），
+     * 所以启动后轮询 9223；没起来就自动重试一次。注意：合成器最小化/后台时
+     * **不要**走这里冷启动——没有可见 host surface，必崩；入口本身只在合成器桌面可用。
+     */
+    private fun launchChromeDebug(app: DesktopApp) {
+        showDesktop(false)
+        toast("启动 ${app.name}…")
+        val script = DesktopApps.ENV_PREFIX + DesktopApps.launchLine(app)
+        DesktopApps.runScript(this, "GuiLaunch", script)
+        FileLog.i(this, TAG, "launch ${app.name}: ${DesktopApps.launchLine(app)}")
+        Thread {
+            if (DesktopApps.waitForHttp(9223, 15000)) {
+                runOnUiThread { toast("Chrome 调试已就绪（9223），模型可操作") }
+                return@Thread
+            }
+            FileLog.w(this, TAG, "chrome-debug 9223 未就绪，重试一次")
+            runOnUiThread { toast("Chrome 调试首次启动未就绪，重试一次…") }
+            DesktopApps.runScript(this, "GuiLaunch", script)
+        }.apply {
+            isDaemon = true
+            name = "chrome-debug-wait"
+            start()
+        }
     }
 
 
@@ -2273,6 +2305,10 @@ open class TawcCompositorActivity : Activity() {
      */
     private fun attachCursorWindow() {
         if (cursorWm != null || !::cursorView.isInitialized) return
+        // Activity 已销毁/窗口 token 失效时 addView 会抛 BadTokenException
+        // （日志里 cursor/status panel-window failed: token is not valid）。
+        // 这种回调通常是 onViewAttachedToWindow 排队到销毁后才执行，直接跳过。
+        if (isFinishing || isDestroyed || !window.decorView.isAttachedToWindow) return
         val wm = getSystemService(android.view.WindowManager::class.java) ?: return
         val lp = android.view.WindowManager.LayoutParams(
             android.view.WindowManager.LayoutParams.WRAP_CONTENT,
@@ -2331,6 +2367,8 @@ open class TawcCompositorActivity : Activity() {
 
     private fun attachStatusWindow() {
         if (statusWm != null || !::statusStrip.isInitialized) return
+        // 同 attachCursorWindow：Activity 销毁/窗口 token 失效时直接跳过。
+        if (isFinishing || isDestroyed || !window.decorView.isAttachedToWindow) return
         val wm = getSystemService(android.view.WindowManager::class.java) ?: return
         if (!::statusStrip.isInitialized) return
         val lp = android.view.WindowManager.LayoutParams(
@@ -2572,13 +2610,26 @@ open class TawcCompositorActivity : Activity() {
      *
      * 不再使用浮在其他应用上方的悬浮球（需要「显示在其他应用上层」权限，且用户
      * 反馈只想在 App 内使用）：返回入口统一为
-     * ① 后台运行通知（点一下回到 GUI）；② 终端页「显示」菜单；③ 最近任务。
+     * ① 后台运行通知（点一下回到 GUI）；② 终端页「显示」菜单。
+     * 合成器任务已 `excludeFromRecents`：避免最近任务/系统侧边栏把它当成
+     * CodeTool 的入口，从侧边栏点进来直接落到合成器而不是首页。
      * 后台存活靠终端前台服务 + WakeLock + nativeSetCompositorHold(true)，
      * 与是否显示悬浮球无关 —— 所以去掉悬浮球不影响锁屏后台运行。
      */
     private fun minimizeToBackground() {
         showBackgroundNotification()
         toast("GUI 已最小化，后台继续运行；可从通知或终端页「显示」返回")
+        // 先把主界面任务带到前台：最近任务/系统侧边栏的 CodeTool 入口应该是
+        // 首页，而不是刚被移到后台的合成器任务（小窗/侧滑栏会复用最后任务）。
+        runCatching {
+            startActivity(Intent(this, com.codetool.app.MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            })
+        }
         moveTaskToBack(true)
     }
 

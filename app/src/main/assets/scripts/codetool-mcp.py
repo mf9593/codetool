@@ -32,7 +32,11 @@ import uuid
 
 BRIDGE = os.environ.get("CODETOOL_BROWSER_BRIDGE", "/usr/share/tawc/browser")
 SHIZUKU_BRIDGE = "/usr/share/tawc/shizuku"
-CDP = "http://127.0.0.1:9222"
+CDP_HEADLESS = "http://127.0.0.1:9222"
+# 可见的「Chrome 调试」实例：专用 profile + 9223。不要和默认 profile 的 Chrome
+# 混用——Chrome 136+ 要求非默认 user-data-dir 才允许远程调试。
+CDP_GUI = "http://127.0.0.1:9223"
+CDP = CDP_HEADLESS  # 兼容旧代码/旧调用
 MODELS_FILE = "/root/.config/codetool/ai-models.json"
 SCHEDULE_FILE = "/usr/share/tawc/model-schedule.json"
 HOLIDAYS_FILE = "/root/.config/codetool/holidays.json"
@@ -45,73 +49,109 @@ INSTALL_HINT = ("MCP 调试需要 Chrome / Chromium：请在 app 的「工具 �
                 "装好后即可 browser_open <url>（后台无头 Chrome，无需打开 GUI）。"
                 "Firefox 可装但仅桌面使用，不支持 browser_* MCP。不要自行 apt install。")
 
+TARGET_PROP = {
+    "type": "string", "enum": ["headless", "gui"],
+    "description": "headless=后台无头 Chrome 9222（默认）；gui=合成器可见的「Chrome 调试」9223（需先在合成器桌面启动它）",
+}
+
 TOOLS = [
     {
         "name": "browser_status",
-        "description": "检查 app 内置浏览器是否已安装、CDP 调试端口与文件桥是否就绪。调用 browser_open 之前应先用它确认；未安装时返回安装指引。",
+        "description": "检查 app 内置浏览器是否已安装、无头 9222 / GUI 9223 两个 CDP 端口与文件桥是否就绪。调用 browser_open 之前应先用它确认；未安装时返回安装指引。",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "browser_open",
-        "description": "在 app 内置浏览器打开 URL。默认带窗口显示进 GUI 合成器——前提是合成器已开、且合成器桌面上的可见 Chrome 已在运行（app 会把 URL 转发给它新开一个前台标签，点开合成器即可看到实时画面）。可见 Chrome 没在跑时无法带窗口（冷启动会崩溃，app 会拒绝并引导先点桌面 Chrome 图标）。传 headless:true 则在后台无头 Chrome 打开（CDP 9222，用于 eval/截图等自动化，不显示窗口）。不需要外部浏览器。",
+        "description": "打开 URL。默认带窗口：若 9223「Chrome 调试」已就绪，会在其中新开标签（模型可操作、用户可见）；否则转发给普通可见 Chrome（只能看，模型操作不了）。传 target:gui 强制要求 9223 就绪；未就绪会明确报错，不会冷启动。传 headless:true 或 target:headless 用后台无头 Chrome（CDP 9222）。",
         "inputSchema": {"type": "object", "properties": {
             "url": {"type": "string", "description": "http(s) URL 或 file:// 路径"},
-            "headless": {"type": "boolean", "description": "true=后台无头（不显示窗口）；默认 false=带窗口显示进 GUI 合成器"}
+            "headless": {"type": "boolean", "description": "true=后台无头（不显示窗口）"},
+            "target": {"type": "string", "enum": ["headless", "gui"],
+                       "description": "gui=在合成器可见的 Chrome 调试里打开；headless=后台无头"}
         }, "required": ["url"]},
     },
     {
         "name": "browser_list",
-        "description": "列出内置浏览器当前所有页面（URL / 标题 / CDP WebSocket 端点）。",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "列出指定实例的页面（URL / 标题 / CDP WebSocket 端点）。",
+        "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}},
     },
     {
         "name": "browser_ws",
-        "description": "返回第一个页面的 CDP WebSocket 端点，供任意 CDP 客户端连入做深度调试。",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "返回指定实例第一个页面的 CDP WebSocket 端点，供任意 CDP 客户端连入做深度调试。",
+        "inputSchema": {"type": "object", "properties": {"target": TARGET_PROP}},
     },
     {
         "name": "browser_dom",
-        "description": "用无头 Chrome 渲染 URL 并返回渲染后的 DOM（检查页面结构 / JS 生成的内容）。不占用可见窗口。",
+        "description": "读 DOM。target=gui 读当前可见 Chrome 页面的 outerHTML（会话级，保留登录态）；target=headless 用无头 Chrome 渲染 URL 后返回 DOM。",
         "inputSchema": {"type": "object", "properties": {
-            "url": {"type": "string"},
-            "timeout": {"type": "integer", "description": "秒，默认 40"}
-        }, "required": ["url"]},
+            "url": {"type": "string", "description": "target=headless 时必填；gui 忽略"},
+            "timeout": {"type": "integer", "description": "headless 超时秒数，默认 40"},
+            "target": TARGET_PROP
+        }},
     },
     {
         "name": "browser_screenshot",
-        "description": "用无头 Chrome 给 URL 截图，返回容器内 PNG 路径。",
+        "description": "截图到容器内 PNG。target=gui 截当前可见 Chrome 页面（会话级，合成器最小化/后台也能截）；target=headless 用无头 Chrome 渲染 URL 后截图。",
         "inputSchema": {"type": "object", "properties": {
-            "url": {"type": "string"},
-            "path": {"type": "string", "description": "输出 PNG 路径，默认 /tmp/codetool-shot.png"}
-        }, "required": ["url"]},
+            "url": {"type": "string", "description": "target=headless 时必填；gui 忽略"},
+            "path": {"type": "string", "description": "输出 PNG 路径，默认 /tmp/codetool-shot.png"},
+            "target": TARGET_PROP
+        }},
     },
     {
         "name": "browser_eval",
-        "description": "在内置浏览器已打开的页面上执行 JavaScript 并返回结果（CDP Runtime.evaluate）。",
+        "description": "在已打开页面执行 JavaScript 并返回结果（CDP Runtime.evaluate）。target=gui 操作合成器里可见的 Chrome；默认 headless 操作 9222 无头实例。",
         "inputSchema": {"type": "object", "properties": {
             "expression": {"type": "string"},
-            "tab": {"type": "integer", "description": "页面序号，默认 0"}
+            "tab": {"type": "integer", "description": "页面序号，默认 0"},
+            "target": TARGET_PROP
         }, "required": ["expression"]},
     },
     {
+        "name": "browser_click",
+        "description": "真实鼠标点击（CDP Input.dispatchMouseEvent）。优先传 selector（自动取元素中心）；也可直接传 x/y。target=gui 可操作合成器里可见的 Chrome。",
+        "inputSchema": {"type": "object", "properties": {
+            "selector": {"type": "string", "description": "CSS 选择器；与 x/y 二选一"},
+            "x": {"type": "number"}, "y": {"type": "number"},
+            "button": {"type": "string", "enum": ["left", "right", "middle"]},
+            "click_count": {"type": "integer", "description": "默认 1"},
+            "tab": {"type": "integer", "description": "页面序号，默认 0"},
+            "target": TARGET_PROP
+        }},
+    },
+    {
+        "name": "browser_type",
+        "description": "向当前焦点/指定输入框输入文本（CDP Input.insertText，支持中文）。可传 selector 自动聚焦；submit=true 回车。target=gui 可操作可见 Chrome。",
+        "inputSchema": {"type": "object", "properties": {
+            "text": {"type": "string"},
+            "selector": {"type": "string", "description": "可选；先聚焦这个输入框"},
+            "clear": {"type": "boolean", "description": "聚焦后先清空输入框"},
+            "submit": {"type": "boolean", "description": "输入后按回车"},
+            "tab": {"type": "integer", "description": "页面序号，默认 0"},
+            "target": TARGET_PROP
+        }, "required": ["text"]},
+    },
+    {
         "name": "browser_console",
-        "description": "捕获内置浏览器页面的 console 输出（log/info/warn/error）+ 未捕获异常 + 资源加载失败。原理：注入拦截器后刷新页面，回收从加载起的全部日志。调试 UI 没画出来 / JS 报错 / 资源 404 的第一入口。前提：页面已用 browser_open 打开（走后台无头实例 CDP 9222）。",
+        "description": "捕获页面 console 输出（log/info/warn/error）+ 未捕获异常 + 资源加载失败。会刷新页面重放捕获。target=gui 捕获合成器可见 Chrome；默认 headless 捕获 9222。",
         "inputSchema": {"type": "object", "properties": {
             "tab": {"type": "integer", "description": "页面序号，默认 0"},
-            "settle_ms": {"type": "integer", "description": "刷新后再等异步日志的毫秒数，默认 1500"}
+            "settle_ms": {"type": "integer", "description": "刷新后再等异步日志的毫秒数，默认 1500"},
+            "target": TARGET_PROP
         }},
     },
     {
         "name": "browser_layout",
-        "description": "布局/UI 绘制探针：返回某元素的盒模型（x/y/w/h）、可见性（display/visibility/opacity/是否在视口）、命中测试（中心点被谁遮挡）、关键计算样式（color/bg/fontSize/z-index/overflow/position）。调试「UI 为什么没画出来 / 被谁挡住 / 位置不对」。前提：页面已 browser_open（无头实例 CDP 9222）。",
+        "description": "布局/UI 绘制探针：盒模型、可见性、命中测试、关键计算样式。调试「UI 为什么没画出来/被挡住/位置不对」。target=gui 查可见 Chrome；默认 headless。",
         "inputSchema": {"type": "object", "properties": {
             "selector": {"type": "string", "description": "CSS 选择器，默认 body"},
-            "tab": {"type": "integer", "description": "页面序号，默认 0"}
+            "tab": {"type": "integer", "description": "页面序号，默认 0"},
+            "target": TARGET_PROP
         }, "required": ["selector"]},
     },
     {
         "name": "browser_help",
-        "description": "查看内置浏览器 MCP 的能力与使用前提（需在「工具 → 包管理」装 Chrome；后台无头运行，无需打开 GUI）。",
+        "description": "查看内置浏览器 MCP 的能力与使用前提（需在「工具 → 包管理」装 Chrome；无头 9222 无需 GUI；target=gui 需先在合成器桌面启动「Chrome 调试」）。",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -193,17 +233,51 @@ def bridge_request(action, timeout=20, bridge=BRIDGE, **kw):
 
 # ---------- CDP（标准 HTTP 端点） ----------
 
-def cdp_get(path, timeout=4):
-    with urllib.request.urlopen(CDP + path, timeout=timeout) as r:
+def cdp_base(target="headless"):
+    return CDP_GUI if str(target).lower() == "gui" else CDP_HEADLESS
+
+
+def cdp_get_at(base, path, timeout=4):
+    with urllib.request.urlopen(base + path, timeout=timeout) as r:
         return json.load(r)
 
 
-def cdp_up():
+def cdp_get(path, timeout=4):
+    return cdp_get_at(CDP_HEADLESS, path, timeout)
+
+
+def cdp_up_at(base, timeout=1):
     try:
-        cdp_get("/json/version", timeout=1)
+        cdp_get_at(base, "/json/version", timeout=timeout)
         return True
     except Exception:
         return False
+
+
+def cdp_up(target="headless"):
+    return cdp_up_at(cdp_base(target))
+
+
+def _target(a):
+    """工具调用的 target：显式 gui/headless；缺省 headless（保持旧行为）。"""
+    t = str(a.get("target") or "").strip().lower()
+    if t in ("gui", "visible", "window", "合成器"):
+        return "gui"
+    if t == "auto":
+        return "gui" if cdp_up_at(CDP_GUI) else "headless"
+    return "headless"
+
+
+def _explicit_target(a):
+    """browser_open 用：返回 gui/headless/空串（空串=沿用旧的默认路由）。"""
+    t = str(a.get("target") or "").strip().lower()
+    if t in ("gui", "visible", "window", "合成器"):
+        return "gui"
+    if t == "headless":
+        return "headless"
+    if t == "auto":
+        return "gui" if cdp_up_at(CDP_GUI) else "headless"
+    return ""
 
 
 def headless(args, timeout=60):
@@ -312,15 +386,20 @@ def tool_status():
     lines = ["内置浏览器：" + ("已安装（%s）" % exe if exe else "未安装")]
     if not exe:
         lines.append(INSTALL_HINT)
-    lines.append("CDP 端口 9222：" + ("就绪" if cdp_up() else "未就绪（先 browser_open <url> 拉起后台无头 Chrome）"))
+    lines.append("无头 CDP 9222：" + ("就绪" if cdp_up_at(CDP_HEADLESS)
+                                     else "未就绪（先 browser_open <url> 拉起后台无头 Chrome）"))
+    lines.append("GUI CDP 9223：" + ("就绪（合成器可见 Chrome 可被模型操作）"
+                                      if cdp_up_at(CDP_GUI)
+                                      else "未就绪（在合成器桌面点「Chrome 调试」启动；不要在合成器后台冷启动）"))
     lines.append("文件桥：" + ("可用" if bridge_alive() else "不可用（请重启 app；"
                 "或桥进程没有响应）"))
     return "\n".join(lines)
 
 
-def create_target(url):
+def create_target(url, target="headless"):
     """用浏览器级 CDP Target.createTarget 开标签，避免 /json/new? 的 URL 编码坑。"""
-    ver = cdp_get("/json/version", timeout=4)
+    base = cdp_base(target)
+    ver = cdp_get_at(base, "/json/version", timeout=4)
     browser_ws = ver.get("webSocketDebuggerUrl")
     if not browser_ws:
         raise RuntimeError("CDP /json/version 没有 webSocketDebuggerUrl")
@@ -330,23 +409,24 @@ def create_target(url):
     # CDP 建好 target ≠ 页面已渲染：等 document.title 非空再返回，否则下游第一次
     # browser_eval("document.title") 会拿到空串（Chrome 导航 / target 就绪有时序差）。
     # about:blank 等本就无标题的页面等满超时，返回值不受影响。
-    wait_title_settled(5)
+    wait_title_settled(5, target=target)
     return json.dumps(r.get("result", r), ensure_ascii=False, indent=2)
 
 
-def wait_cdp(seconds=10):
+def wait_cdp(seconds=10, target="headless"):
     deadline = time.time() + seconds
     while time.time() < deadline:
-        if cdp_up():
+        if cdp_up_at(cdp_base(target)):
             return True
         time.sleep(0.2)
     return False
 
 
-def _page_title(tab=0):
+def _page_title(tab=0, target="headless"):
     """取第 tab 个页面的 document.title；失败返回空串（调用方据其是否为空重试）。"""
     try:
-        pages = [p for p in cdp_get("/json/list") if p.get("type") == "page"]
+        pages = [p for p in cdp_get_at(cdp_base(target), "/json/list")
+                 if p.get("type") == "page"]
         if not pages:
             return ""
         ws = pages[min(tab, len(pages) - 1)].get("webSocketDebuggerUrl")
@@ -359,13 +439,13 @@ def _page_title(tab=0):
         return ""
 
 
-def wait_title_settled(seconds=5, tab=0):
+def wait_title_settled(seconds=5, tab=0, target="headless"):
     """browser_open 返回后立刻 browser_eval 常拿到空标题（Chrome 导航 / CDP target
     就绪存在时序差）。这里在 open 内部等标题非空再返回，省掉下游第一次 eval 扑空。
     about:blank 等本就无标题的页面会等到超时，用空串区分「真无标题」与「没就绪」。"""
     deadline = time.time() + seconds
     while time.time() < deadline:
-        if _page_title(tab):
+        if _page_title(tab, target):
             return True
         time.sleep(0.25)
     return False
@@ -376,30 +456,42 @@ def tool_open(a):
         return INSTALL_HINT
     url = a.get("url") or "about:blank"
     headless = bool(a.get("headless", False))
-    # 默认带窗口：走文件桥让 app 在 GUI 合成器里开带窗口 Chrome（用户能看实时画面）。
-    # 不复用后台无头实例——那不会显示窗口。
-    if not headless:
-        # 注意：service 端只读 headless 字段决定路由（不读 gui）。这里发 gui=True
-        # 纯文档性——不带 headless（默认 false）就已让 service 走带窗口分支。
+    explicit = _explicit_target(a)
+
+    # GUI 调试实例：可见、可被模型操作。9223 没起来时绝不冷启动——
+    # 合成器后台没有可用 host surface，冷启动会 SIGTRAP。
+    if explicit == "gui" or (not headless and explicit == "" and cdp_up_at(CDP_GUI)):
+        if not cdp_up_at(CDP_GUI):
+            return ("GUI 调试 Chrome（9223）未就绪。\n"
+                    "请先在合成器桌面点「Chrome 调试」，等 browser_status 显示 9223 就绪后再试；"
+                    "不要在合成器最小化/后台时冷启动可见 Chrome（会崩）。")
+        try:
+            return ("已在 GUI 调试 Chrome（9223）打开新标签：%s\n"
+                    "新标签通常是 browser_list(target=gui) 的第 0 个页面；可用它确认 tab 序号。\n"
+                    % url + create_target(url, target="gui"))
+        except Exception as e:
+            return "GUI 调试 Chrome 打开失败：%s" % e
+
+    # 旧路径：9223 没起来时，带窗口请求仍走 app 文件桥转发给默认 profile 的
+    # 可见 Chrome（只能给用户看，模型操作不了）。
+    if not headless and explicit == "":
         res = bridge_request("open", url=url, gui=True)
         if res.get("ok"):
-            # 成功 = 已转发到 GUI 合成器的可见 Chrome。文案以 service 返回为准
-            # （service 已说明是转发到可见实例、点开合成器看画面），不在这里硬编码误导。
             return res.get("message") or "已在 GUI 合成器（带窗口）打开：%s" % url
-        # 带窗口失败（合成器没开 / 可见 Chrome 没跑 / 未装浏览器）：service 已给出
-        # 具体引导，这里只补一句「可退回无头」。
-        return ("%s\n若只想后台自动化（不显示窗口），改用 browser_open 并传 headless:true。"
+        return ("%s\n若只想后台自动化（不显示窗口），改用 browser_open 并传 headless:true；"
+                "想让模型操作可见页面，先点桌面「Chrome 调试」再传 target:gui。"
                 % (res.get("message") or "带窗口打开失败"))
+
     # headless 模式：复用后台无头 Chrome
-    if cdp_up():
+    if cdp_up_at(CDP_HEADLESS):
         try:
-            return create_target(url)
+            return create_target(url, target="headless")
         except Exception as e:
             # 极老 Chrome / 浏览器级 WS 不可用时退回 HTTP /json/new；编码保留 :/?&=，
             # 至少不会再把 query 里的 & 错误转义。
             try:
                 q = urllib.parse.quote(url, safe=":/?&=%")
-                req = urllib.request.Request(CDP + "/json/new?" + q, method="PUT")
+                req = urllib.request.Request(CDP_HEADLESS + "/json/new?" + q, method="PUT")
                 with urllib.request.urlopen(req, timeout=4) as r:
                     return r.read().decode()
             except Exception as e2:
@@ -410,31 +502,32 @@ def tool_open(a):
     if not res.get("ok"):
         return res.get("message") or "打开失败：app 侧未响应"
     # 拉 Chrome 是异步的：等 CDP 起来再返回，模型紧接着 browser_eval 才不会扑空。
-    if wait_cdp(10):
+    if wait_cdp(10, target="headless"):
         # CDP 就绪 ≠ 页面已渲染：再等 document.title 非空，避免下游第一次
         # browser_eval("document.title") 拿到空串（实测约需 1~2 秒）。
-        wait_title_settled(5)
+        wait_title_settled(5, target="headless")
         return ("已在后台无头浏览器打开：%s\nCDP 端口 9222：就绪" % url)
     return ("已发起打开：%s\nCDP 端口 9222：10 秒内未就绪，"
             "后台无头 Chrome 可能仍在启动；稍后可用 browser_status 重试。" % url)
 
 
-def _get_page_ws(tab=0):
+def _get_page_ws(tab=0, target="headless"):
     """取第 tab 个页面的 CDP WebSocket URL。无页面返回 None。"""
-    pages = [p for p in cdp_get("/json/list") if p.get("type") == "page"]
+    pages = [p for p in cdp_get_at(cdp_base(target), "/json/list")
+             if p.get("type") == "page"]
     if not pages:
         return None
     return pages[min(tab, len(pages) - 1)]["webSocketDebuggerUrl"]
 
 
-def _eval_raw(expr, tab=0):
+def _eval_raw(expr, tab=0, target="headless"):
     """Runtime.evaluate 执行 expr，返回 (ok, data)。
     ok=True 时 data 是 JS 返回值（已取 value/description）；ok=False 时 data 是错误文本。
     供 tool_eval / browser_console / browser_layout 复用。"""
     try:
-        ws = _get_page_ws(tab)
+        ws = _get_page_ws(tab, target)
         if ws is None:
-            return False, "没有已打开的页面，先调用 browser_open"
+            return False, "没有已打开的页面，先调用 browser_open（target=%s）" % target
         r = ws_call(ws, "Runtime.evaluate",
                     {"expression": expr, "returnByValue": True, "awaitPromise": True})
         if "error" in r:
@@ -447,14 +540,175 @@ def _eval_raw(expr, tab=0):
         res = payload.get("result", {})
         return True, res.get("value", res.get("description", res))
     except Exception as e:
-        return False, "执行失败：%s（浏览器是否已打开？CDP 端口 9222 是否就绪？）" % e
+        return False, "执行失败：%s（target=%s，CDP %s 是否就绪？）" % (
+            e, target, cdp_base(target))
 
 
 def tool_eval(a):
-    ok, data = _eval_raw(a.get("expression", ""), tab=int(a.get("tab", 0)))
+    target = _target(a)
+    ok, data = _eval_raw(a.get("expression", ""), tab=int(a.get("tab", 0)),
+                         target=target)
     if not ok:
         return data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2)
     return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+def tool_list(a):
+    target = _target(a)
+    base = cdp_base(target)
+    if not cdp_up_at(base):
+        return "CDP %s 未就绪（target=%s）" % (base, target)
+    return json.dumps(cdp_get_at(base, "/json/list"), ensure_ascii=False, indent=2)
+
+
+def tool_ws(a):
+    target = _target(a)
+    base = cdp_base(target)
+    try:
+        pages = [p for p in cdp_get_at(base, "/json/list") if p.get("type") == "page"]
+    except Exception as e:
+        return "CDP %s 未就绪：%s" % (base, e)
+    return pages[0]["webSocketDebuggerUrl"] if pages else "无页面，先 browser_open（target=%s）" % target
+
+
+def tool_screenshot(a):
+    target = _target(a)
+    path = a.get("path") or "/tmp/codetool-shot.png"
+    if target == "gui":
+        ws = _get_page_ws(int(a.get("tab", 0)), "gui")
+        if ws is None:
+            return "没有 GUI 页面：先在合成器桌面点「Chrome 调试」并打开页面"
+        try:
+            # 合成器被系统回收后 surface 会消失，captureScreenshot 会一直等帧。
+            # 先尽力把 target 提到前台，再给 20s 上限；超时返回可操作指引。
+            try:
+                ws_call(ws, "Page.bringToFront", {}, timeout=3)
+            except Exception:
+                pass
+            # 软件渲染 + 大页面下截图可能 >12s；给足 20s，避免误报失败。
+            r = ws_call(ws, "Page.captureScreenshot", {"format": "png"}, timeout=20)
+            data = r.get("result", {}).get("data")
+            if not data:
+                return "截图失败：CDP 未返回 data（%s）" % r
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(data))
+            return "截图已保存：%s（GUI 调试 Chrome 当前页面）" % path
+        except Exception as e:
+            msg = str(e)
+            if "timed out" in msg.lower():
+                return ("截图超时：合成器可能已被系统回收/不在前台，Chrome 页面没有可用 surface。\n"
+                        "browser_eval / click / type 仍可用；请从终端「显示」恢复合成器后再截图。")
+            return "截图失败：%s" % e
+    # headless：保留原来的 URL 级临时实例截图（不依赖已打开的 9222 会话）
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    out = headless(["--window-size=1280,720", "--screenshot=" + path,
+                    a.get("url") or "about:blank"])
+    if not os.path.isfile(path):
+        return "截图失败：%s" % (out or "无头 Chrome 未生成文件")
+    return "截图已保存：%s（存在）" % path
+
+
+def tool_dom(a):
+    target = _target(a)
+    if target == "gui":
+        ok, html = _eval_raw("document.documentElement.outerHTML",
+                             tab=int(a.get("tab", 0)), target="gui")
+        if not ok:
+            return "DOM 读取失败：%s" % html
+        return str(html)[:60000]
+    out = headless(["--dump-dom", a.get("url") or "about:blank"],
+                   timeout=int(a.get("timeout", 40)))
+    return "\n".join(l for l in out.splitlines() if "ERROR:" not in l)[:60000]
+
+
+def tool_click(a):
+    target = _target(a)
+    tab = int(a.get("tab", 0))
+    ws = _get_page_ws(tab, target)
+    if ws is None:
+        return "没有已打开的页面，先调用 browser_open（target=%s）" % target
+    selector = (a.get("selector") or "").strip()
+    x, y = a.get("x"), a.get("y")
+    if selector:
+        sel_js = selector.replace("\\", "\\\\").replace("'", "\\'")
+        expr = ("(function(){var el=document.querySelector('%s');"
+                "if(!el)return null;var r=el.getBoundingClientRect();"
+                "if(r.width<=0||r.height<=0)return null;"
+                "return {x:r.left+r.width/2,y:r.top+r.height/2};})()" % sel_js)
+        ok, data = _eval_raw(expr, tab=tab, target=target)
+        if not ok:
+            return "获取元素位置失败：%s" % data
+        if not isinstance(data, dict):
+            return "元素未找到或不可见：%s" % selector
+        x, y = data.get("x"), data.get("y")
+    if x is None or y is None:
+        return "需要 selector，或同时提供 x / y"
+    try:
+        x, y = float(x), float(y)
+    except Exception:
+        return "x / y 必须是数字"
+    button = str(a.get("button") or "left").lower()
+    if button not in ("left", "right", "middle"):
+        button = "left"
+    mask = {"left": 1, "right": 2, "middle": 4}[button]
+    click_count = int(a.get("click_count", 1) or 1)
+    try:
+        for typ, buttons in (("mousePressed", mask), ("mouseReleased", 0)):
+            r = ws_call(ws, "Input.dispatchMouseEvent", {
+                "type": typ, "x": x, "y": y, "button": button,
+                "buttons": buttons, "clickCount": click_count,
+            })
+            if "error" in r:
+                return "点击失败：%s" % r["error"]
+    except Exception as e:
+        return "点击失败：%s" % e
+    return "已点击 %s：(%d, %d)" % (selector or "坐标", x, y)
+
+
+def tool_type(a):
+    target = _target(a)
+    tab = int(a.get("tab", 0))
+    ws = _get_page_ws(tab, target)
+    if ws is None:
+        return "没有已打开的页面，先调用 browser_open（target=%s）" % target
+    text = str(a.get("text") or "")
+    if text == "":
+        return "text 不能为空"
+    selector = (a.get("selector") or "").strip()
+    if selector:
+        sel_js = selector.replace("\\", "\\\\").replace("'", "\\'")
+        clear_js = "el.value='';" if bool(a.get("clear", False)) else ""
+        expr = ("(function(){var el=document.querySelector('%s');"
+                "if(!el)return false;el.focus();%s return true;})()" % (sel_js, clear_js))
+        ok, data = _eval_raw(expr, tab=tab, target=target)
+        if not ok:
+            return "聚焦输入框失败：%s" % data
+        if data is not True:
+            return "输入框未找到：%s" % selector
+    try:
+        r = ws_call(ws, "Input.insertText", {"text": text})
+        if "error" in r:
+            return "输入失败：%s" % r["error"]
+        if bool(a.get("submit", False)):
+            for typ in ("keyDown", "keyUp"):
+                params = {
+                    "type": typ, "key": "Enter", "code": "Enter",
+                    "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13,
+                }
+                if typ == "keyDown":
+                    params["text"] = "\r"
+                r = ws_call(ws, "Input.dispatchKeyEvent", params)
+                if "error" in r:
+                    return "输入成功，但回车失败：%s" % r["error"]
+    except Exception as e:
+        return "输入失败：%s" % e
+    return "已输入 %d 个字符%s" % (len(text), "，并回车" if a.get("submit") else "")
 
 
 # ---------- 浏览器深度调试：console 捕获 + 布局探针 ----------
@@ -480,10 +734,11 @@ def tool_console(a):
     重放页面捕获从加载起的全部日志 → Runtime.evaluate 取回 window.__ctlogs。"""
     tab = int(a.get("tab", 0))
     settle = int(a.get("settle_ms", 1500))
+    target = _target(a)
     try:
-        ws = _get_page_ws(tab)
+        ws = _get_page_ws(tab, target)
         if ws is None:
-            return "没有已打开的页面，先调用 browser_open（无头实例 CDP 9222）"
+            return "没有已打开的页面，先调用 browser_open（target=%s）" % target
         # 1. 注入拦截器（每次新文档加载时先执行）+ 开 Page 域
         ws_call(ws, "Page.enable", {}, timeout=8)
         ws_call(ws, "Page.addScriptToEvaluateOnNewDocument",
@@ -491,10 +746,11 @@ def tool_console(a):
         # 2. 刷新页面，让拦截器从加载起点捕获（否则只能捕获注入之后的日志）
         ws_call(ws, "Page.reload", {"ignoreCache": False}, timeout=12)
         # 3. 等页面渲染稳定（复用 browser_open 后的等待逻辑），再留 settle_ms 给异步日志
-        wait_title_settled(seconds=5, tab=tab)
+        wait_title_settled(seconds=5, tab=tab, target=target)
         time.sleep(settle / 1000.0)
         # 4. 取回日志（_eval_raw 内部会按 tab 重新取刷新后的 ws，不会用到旧连接）
-        ok, data = _eval_raw("JSON.stringify(window.__ctlogs||[])", tab=tab)
+        ok, data = _eval_raw("JSON.stringify(window.__ctlogs||[])", tab=tab,
+                             target=target)
         if not ok:
             # 兜底：拦截器没生效（可能 addScriptToEvaluateOnNewDocument 晚于页面加载），至少报错
             return "console 捕获失败：%s" % data
@@ -514,14 +770,16 @@ def tool_console(a):
         header = "console 共 %d 条（error/异常 %d 条）：" % (len(lines), len(errs))
         return header + "\n" + "\n".join(lines)
     except Exception as e:
-        return "console 捕获异常：%s（CDP 9222 是否就绪？先 browser_open）" % e
+        return "console 捕获异常：%s（target=%s，CDP %s 是否就绪？先 browser_open）" % (
+            e, target, cdp_base(target))
 
 
 def tool_layout(a):
     """布局/UI 绘制探针：返回元素的盒模型、可见性、关键计算样式、命中测试。
-    用于调试「UI 为什么没画出来 / 被谁挡住 / 位置不对」。走无头实例 CDP 9222。"""
+    用于调试「UI 为什么没画出来 / 被谁挡住 / 位置不对」。target 决定 9222/9223。"""
     selector = (a.get("selector") or "body").strip()
     tab = int(a.get("tab", 0))
+    target = _target(a)
     # 转义 selector 里的单引号，避免拼进 JS 字符串时注入
     sel_js = selector.replace("\\", "\\\\").replace("'", "\\'")
     probe = (
@@ -544,7 +802,7 @@ def tool_layout(a):
         "zIndex:cs.zIndex,overflow:cs.overflow,position:cs.position}};"
         "return JSON.stringify(o);})()" % sel_js
     )
-    ok, data = _eval_raw(probe, tab=tab)
+    ok, data = _eval_raw(probe, tab=tab, target=target)
     if not ok:
         return "layout 探针失败：%s" % data
     try:
@@ -817,43 +1075,38 @@ def call_tool(name, a):
         if name == "browser_open":
             return tool_open(a)
         if name == "browser_list":
-            return json.dumps(cdp_get("/json/list"), ensure_ascii=False, indent=2)
+            return tool_list(a)
         if name == "browser_ws":
-            pages = [p for p in cdp_get("/json/list") if p.get("type") == "page"]
-            return pages[0]["webSocketDebuggerUrl"] if pages else "无页面，先 browser_open"
+            return tool_ws(a)
         if name == "browser_dom":
-            out = headless(["--dump-dom", a.get("url", "about:blank")],
-                           timeout=int(a.get("timeout", 40)))
-            return "\n".join(l for l in out.splitlines() if "ERROR:" not in l)[:60000]
+            return tool_dom(a)
         if name == "browser_screenshot":
-            path = a.get("path") or "/tmp/codetool-shot.png"
-            # 清掉旧文件，避免 headless 失败时把上一次的截图误报成本次成功
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-            out = headless(["--window-size=1280,720", "--screenshot=" + path,
-                            a.get("url", "about:blank")])
-            if not os.path.isfile(path):
-                return "截图失败：%s" % (out or "无头 Chrome 未生成文件")
-            return "截图已保存：%s（存在）" % path
+            return tool_screenshot(a)
         if name == "browser_eval":
             return tool_eval(a)
+        if name == "browser_click":
+            return tool_click(a)
+        if name == "browser_type":
+            return tool_type(a)
         if name == "browser_console":
             return tool_console(a)
         if name == "browser_layout":
             return tool_layout(a)
         if name == "browser_help":
-            return ("内置浏览器 MCP（浏览器不预装，由「工具 → 包管理」安装）：\n"
-                    "先调 browser_status 确认浏览器已装 + 文件桥可用；\n"
-                    "browser_open 在后台无头 Chrome 打开 URL（无需 GUI）；"
-                    "browser_list / browser_ws 看页面与 CDP 端点；\n"
-                    "browser_dom / browser_screenshot 用无头 Chrome 检查 DOM 与截图；\n"
-                    "browser_eval 在已打开页面执行 JS。\n"
-                    "深度调试：browser_console 捕获 console + 未捕获异常 + 资源加载失败（UI 报错第一入口）；"
-                    "browser_layout 探针返回元素盒模型/可见性/命中测试/计算样式（查 UI 为什么没画出来或被遮挡）。"
-                    "CDP 端点 %s。\n"
-                    "终端等价命令：codetool-browser status / open / list。" % CDP)
+            return ("内置浏览器 MCP（Chrome 由「工具 → 包管理」安装）：\n"
+                    "- 默认 target=headless：后台无头 Chrome（CDP 9222，无需 GUI）。\n"
+                    "- target=gui：合成器里可见的「Chrome 调试」（CDP 9223）。\n"
+                    "  流程：打开合成器 → 桌面点「Chrome 调试」→ browser_status 显示 9223 就绪；\n"
+                    "  之后 browser_eval/click/type/screenshot/dom/console/layout 传 target:gui。\n"
+                    "  合成器最小化到后台仍可操作，但不要在后台冷启动 Chrome。\n"
+                    "- browser_open 默认带窗口：9223 已就绪就在其中开新标签；"
+                    "否则转发给普通可见 Chrome（只能看，不能操作）。\n"
+                    "- browser_click / browser_type：真实鼠标/文本输入；"
+                    "browser_screenshot：GUI 模式截当前页面。\n"
+                    "深度调试：browser_console / browser_layout。\n"
+                    "CDP 端点：headless %s / gui %s。\n"
+                    "终端等价命令：codetool-browser status / open / list。"
+                    % (CDP_HEADLESS, CDP_GUI))
         return "未知工具：%s" % name
     except Exception as e:
         return "工具执行失败：%s" % e

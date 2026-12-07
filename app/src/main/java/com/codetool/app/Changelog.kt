@@ -16,6 +16,20 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            version = "2.0.9",
+            date = "2026-12-06",
+            items = listOf(
+                "内置 browser MCP 支持操作合成器可见 Chrome：新增「Chrome 调试」桌面入口（专用 profile + CDP 9223），browser_* 支持 target=gui/headless；新增 browser_click / browser_type；合成器最小化到后台仍可 eval/click/screenshot，恢复后画面同步。默认 headless 9222 行为不变。",
+                "browser_open target=gui 在可见调试 Chrome 开新标签；9223 未就绪时明确提示先启动「Chrome 调试」，不会在合成器后台冷启动（会崩）。browser_status 同时显示 9222/9223。",
+                "日志筛选弹窗修复：打开直接全展开，不再只露两个选项 / 需要两次下滑；时间/级别/标签选中即应用并关闭；顶部显示当前筛选条件 + 清除，标签筛选不再藏在列表底部；防连点叠两个弹窗。",
+                "「Chrome 调试」首次启动增加 15 秒就绪检测与一次自动重试，规避合成器刚打开时的 xkbcommon / SIGTRAP 时序崩溃。",
+                "合成器任务不再进入最近任务 / 系统侧边栏，且不再对外导出；最小化时先把主界面任务带到前台，从侧边栏/小窗打开 CodeTool 回首页，不再默认落到合成器；合成器仍可从后台通知或终端「显示」返回。",
+                "内置 app-debug-rules skill 升级到 1.2.0：新增构建结束清理 Gradle/Kotlin/aapt2 进程（省电）与上下文溢出/崩溃循环时先保存状态并断开会话（省流量）。",
+                "修复 app-debug-rules 未自播种：新装/清数据后也会从 assets 复制 1.2.0，避免内置 skill 缺失。",
+                "修复合成器销毁/后台时 cursor / status 子窗口添加失败（日志 token is not valid）：Activity 已结束或窗口未 attach 时直接跳过。",
+            ),
+        ),
+        Entry(
             version = "2.0.8",
             date = "2026-11-26",
             items = listOf(

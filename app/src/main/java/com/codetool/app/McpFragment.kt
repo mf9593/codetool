@@ -105,7 +105,7 @@ class McpFragment : Fragment() {
         val tv = view?.findViewById<MaterialTextView>(R.id.mcpBrowserStatus) ?: return
         val installed = com.codetool.app.gui.DesktopApps.browserInstalled(requireContext())
         tv.text = if (installed) {
-            "内置浏览器：已安装（Chrome）— 打开 GUI 合成器后 browser_open / browser_eval 可用"
+            "内置浏览器：已安装（Chrome）— 无头 9222 可直接用；可见 Chrome 调试请到合成器桌面点「Chrome 调试」（9223）"
         } else {
             "内置浏览器：未安装 — browser_open 会失败。请先到「工具 → 包管理」点「安装 Chrome」（Firefox 不支持 browser_* MCP）"
         }

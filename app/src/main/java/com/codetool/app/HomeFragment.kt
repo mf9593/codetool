@@ -178,7 +178,10 @@ class HomeFragment : Fragment() {
             }
         }
         receiver = r
-        requireContext().registerReceiver(
+        // 必须用 ContextCompat.registerReceiver：直接把 RECEIVER_NOT_EXPORTED
+        // 传给平台 registerReceiver 在 Android 13 以下不识别该 flag。
+        ContextCompat.registerReceiver(
+            requireContext(),
             r,
             IntentFilter(RootfsInstallService.BROADCAST_PROGRESS),
             ContextCompat.RECEIVER_NOT_EXPORTED
@@ -204,7 +207,7 @@ class HomeFragment : Fragment() {
     override fun onDestroyView() {
         timeHandler.removeCallbacks(timeTick)
         ShizukuManager.removePermissionResultListener(shizukuPermListener)
-        receiver?.let { requireContext().unregisterReceiver(it) }
+        receiver?.let { runCatching { context?.unregisterReceiver(it) } }
         receiver = null
         super.onDestroyView()
     }

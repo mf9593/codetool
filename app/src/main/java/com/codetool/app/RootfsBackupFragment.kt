@@ -79,7 +79,9 @@ class RootfsBackupFragment : Fragment() {
             }
         }
         receiver = r
-        requireContext().registerReceiver(
+        // 同 HomeFragment：用 ContextCompat 兼容 Android 13 以下的 RECEIVER_NOT_EXPORTED。
+        ContextCompat.registerReceiver(
+            requireContext(),
             r,
             IntentFilter(RootfsBackupService.BROADCAST),
             ContextCompat.RECEIVER_NOT_EXPORTED
@@ -141,7 +143,7 @@ class RootfsBackupFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        receiver?.let { runCatching { requireContext().unregisterReceiver(it) } }
+        receiver?.let { runCatching { context?.unregisterReceiver(it) } }
         receiver = null
         super.onDestroyView()
     }

@@ -403,7 +403,7 @@
          窗口格式与合成器 EGL 配置（RGBA8）不匹配导致黑屏。 -->
     <style name="Theme.CodeTool.Compositor" parent="android:Theme.DeviceDefault.NoActionBar">
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:colorBackground">#FF0E1514</item>
         <item name="android:windowBackground">#FF0E1514</item>

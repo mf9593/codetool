@@ -171,34 +171,51 @@ object SkillManager {
     }.getOrDefault(false)
 
     private const val BUILTIN_DESC =
-        "用 app 内置浏览器渲染网页并调试前端；写完 HTML/JS 后打开页面、执行 JS、截图、查 DOM，不依赖外部浏览器。"
+        "用 app 内置浏览器渲染网页并调试前端；默认后台无头 Chrome（9222），也可操作合成器里可见的 Chrome（target=gui，9223）。"
 
     private val BUILTIN_BODY = """
 # 用 app 内置浏览器渲染与调试网页
 
-这个 app 自带浏览器能力：MCP / CLI 用**后台无头 Chrome**（CDP 9222），**不需要打开 GUI 合成器**。
-只有用户想手动看页面时，才需要到终端点「显示」打开 GUI。
+这个 app 自带浏览器能力，有两套 CDP 实例：
+- **headless（默认，9222）**：后台无头 Chrome，不需要打开 GUI。
+- **gui（9223）**：合成器里可见的「Chrome 调试」，模型可操作、用户能看到。
+
 浏览器**不预装**，由用户在 app 里一键安装。
 
 ## 前置（每次先确认）
-1. 调 `browser_status` 检查三件事：浏览器是否已装、CDP 9222 是否就绪、文件桥是否可用。
+1. 调 `browser_status`：浏览器是否已装、无头 9222 / GUI 9223 是否就绪、文件桥是否可用。
 2. 若浏览器未安装，告诉用户：到 app 的「工具 → 包管理」点「安装 Chrome」。
    **不要自行 apt install**。装好后 MCP 会后台无头启动，不需要点「显示」。
    （Firefox 可以装在桌面手动使用，但 browser_* MCP 只支持 Chrome / Chromium 的 CDP。）
-3. CDP / 文件桥未就绪时，先等 `browser_status` 自愈；仍失败再让用户检查 Chrome 是否装好，
-   **不要**默认让用户打开 GUI 合成器。
+3. 默认用 headless；要操作用户能看到的窗口才用 `target=gui`。
+   CDP / 文件桥未就绪时先等 `browser_status` 自愈，**不要**默认让用户打开 GUI 合成器。
+
+## 操作合成器里可见的 Chrome（target=gui）
+1. 让用户打开合成器（终端顶栏「显示」）。
+2. 点桌面「Chrome 调试」，等 `browser_status` 显示 `GUI CDP 9223：就绪`。
+3. `browser_open(url, target=gui)` 开标签；之后 `browser_eval / click / type /
+   screenshot / dom / console / layout` 都传 `target=gui`。
+4. 合成器最小化/切到别的 App 后仍可 eval/click/type/screenshot；但**不要**在后台冷启动
+   Chrome（没有 host surface，会崩）。
+5. 如果截图返回「合成器可能已被系统回收」，让用户从终端「显示」恢复后再截；
+   eval/click/type 仍可用。
 
 ## 通过 MCP 工具（推荐）
 - `browser_status()`：上面的前置检查。
-- `browser_open(url)`：打开并渲染 URL / 本地 HTML 文件（file://）。
-- `browser_list()` / `browser_ws()`：列出页面、拿 CDP WebSocket 端点。
-- `browser_dom(url)`：无头渲染取回 DOM，检查结构与 JS 生成内容。
-- `browser_screenshot(url, path)`：截图到容器内 PNG。
-- `browser_eval(expression)`：在已打开页面执行 JS，读运行结果 / 变量 / console。
+- `browser_open(url, headless?, target?)`：默认带窗口；9223 就绪时在可见调试 Chrome
+  开标签，否则转发给普通可见 Chrome（只能看，模型操作不了）。
+- `browser_list(target?)` / `browser_ws(target?)`：列出页面、拿 CDP WebSocket 端点。
+- `browser_dom(url?, target?)`：gui 读当前页面 outerHTML；headless 渲染 URL 后返回 DOM。
+- `browser_screenshot(url?, path?, target?)`：gui 截当前页面；headless 渲染 URL 后截图。
+- `browser_eval(expression, target?)`：在已打开页面执行 JS，读运行结果 / 变量。
+- `browser_click(selector? / x,y, target?)`：真实鼠标点击。
+- `browser_type(text, selector?, target?)`：真实文本输入（支持中文）。
+- `browser_console(target?)` / `browser_layout(selector, target?)`：深度调试。
 
 ## 通过终端命令（等价）
 `codetool-browser status` / `open <url>` / `list` / `port`。
-CDP 端点固定 `http://127.0.0.1:9222`，可用任意 CDP 客户端连入做深度调试。
+终端脚本目前只走 headless `http://127.0.0.1:9222`；GUI 调试用 MCP 的 `target=gui`
+（`http://127.0.0.1:9223`）。任意 CDP 客户端也可直接连入做深度调试。
 
 ## 典型流程
 browser_status → 写前端代码 → browser_open(file:///path/index.html) →
@@ -594,7 +611,7 @@ sh gradlew :app:assembleDebug                  # Debug 包；release 加签名�
 
     fun ensureBuiltin(ctx: Context): Int {
         var n = 0
-        n += ensureOne(ctx, "codetool-browser", BUILTIN_DESC, BUILTIN_BODY, "后台无头 Chrome")
+        n += ensureOne(ctx, "codetool-browser", BUILTIN_DESC, BUILTIN_BODY, "target=gui")
         n += ensureOne(ctx, "codetool-shizuku", SHIZUKU_DESC, SHIZUKU_BODY, "android_tap_text")
         n += ensureOne(ctx, "codetool-system", SYSTEM_DESC, SYSTEM_BODY, "读取 CodeTool 自身日志")
         n += ensureOne(ctx, "gradle-mirror", GRADLE_MIRROR_DESC, GRADLE_MIRROR_BODY, "gradle 镜像")
@@ -602,6 +619,9 @@ sh gradlew :app:assembleDebug                  # Debug 包；release 加签名�
         // 仅解码 Bing 中转链接、请求目标全为公开搜索引擎；project_probe.py 纯文件探测无网络）
         n += ensureBuiltinPack(ctx, "multi-search-engine", "3.0.4")
         n += ensureBuiltinPack(ctx, "dev-god", "1.2.4")
+        // app-debug-rules 是行为守则，必须在全新安装/清数据后也能自播种；
+        // 之前只在 BUILTIN_IDS 里登记、没有 ensureBuiltinPack，导致新设备可能缺这个 skill。
+        n += ensureBuiltinPack(ctx, "app-debug-rules", "1.2.0")
         // dev-god（编程大神）与旧内置 codetool-dev 同为开发类 skill——冲突保留新的（用户定）：
         // 不再注册 codetool-dev，并清理已装旧包（幂等）。
         val oldDev = File(dir(ctx), "codetool-dev")

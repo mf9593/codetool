@@ -175,7 +175,13 @@ object AppSettings {
     fun maybeForceReOnboard(context: Context) {
         if (FORCE_REONBOARD_AFTER_VERSION <= 0) return
         val vc = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
         }.getOrNull() ?: return
         if (vc < FORCE_REONBOARD_AFTER_VERSION) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import com.codetool.app.util.AppSettings
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import java.io.File
 import java.io.RandomAccessFile
@@ -260,6 +261,9 @@ class TasksFragment : Fragment() {
      */
     fun showFilterSheet() {
         if (!isAdded) return
+        // 防连点/双入口重复打开：两个 BottomSheet 叠在一起会表现为
+        // “只看到两层选项、要滑两次/点两次才关”。
+        if (filterSheetShowing) return
         val ctx = requireContext()
         val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
         filterSheetShowing = true
@@ -290,6 +294,40 @@ class TasksFragment : Fragment() {
                     ctx, com.google.android.material.R.attr.colorOnSurfaceVariant, 0))
                 setPadding(0, 0, 0, dp(12))
             })
+        }
+
+        // 当前生效条件置顶：标签筛选在列表下方，弹窗一打开看不到，
+        // 用户点上面的「全部」会误以为筛选没生效。
+        val activeParts = mutableListOf<String>()
+        if (timeFilter != 0) activeParts.add("时间 " + timeLabel)
+        if (levelFilter != 0) activeParts.add("级别 " + levelNames[levelFilter])
+        if (tagFilter.isNotEmpty()) activeParts.add("标签 " + tagFilter)
+        if (activeParts.isNotEmpty()) {
+            val summaryRow = android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(10))
+            }
+            summaryRow.addView(android.widget.TextView(ctx).apply {
+                text = "当前：" + activeParts.joinToString(" · ")
+                textSize = 12f
+                setTextColor(com.google.android.material.color.MaterialColors.getColor(
+                    ctx, com.google.android.material.R.attr.colorPrimary, 0))
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            summaryRow.addView(android.widget.TextView(ctx).apply {
+                text = "清除"
+                textSize = 12f
+                setTextColor(com.google.android.material.color.MaterialColors.getColor(
+                    ctx, com.google.android.material.R.attr.colorPrimary, 0))
+                setPadding(dp(12), dp(4), 0, dp(4))
+                setOnClickListener {
+                    resetFilters()
+                    sheet.dismiss()
+                }
+            })
+            container.addView(summaryRow)
         }
 
         // —— 时间 ——
@@ -323,6 +361,8 @@ class TasksFragment : Fragment() {
                         updateFilterBar()
                     }
                 }
+                // 选中即应用并关闭：用户不用再下滑一次；组合筛选可再点「筛选」。
+                if (timeMap[idx] != 4) sheet.dismiss()
             })
         }
         container.addView(timeGroup)
@@ -335,6 +375,7 @@ class TasksFragment : Fragment() {
                 levelFilter = idx
                 loadLog()
                 updateFilterBar()
+                sheet.dismiss()
             })
         }
         container.addView(levelGroup)
@@ -348,6 +389,7 @@ class TasksFragment : Fragment() {
                 tagFilter = if (tag == "全部") "" else tag
                 loadLog()
                 updateFilterBar()
+                sheet.dismiss()
             })
         }
         container.addView(tagGroup)
@@ -377,6 +419,18 @@ class TasksFragment : Fragment() {
             addView(container)
         }
         sheet.setContentView(scrollWrap)
+        // 内容较长时 BottomSheet 默认会先半折叠：第一次点击/下滑被用来展开，
+        // 表现为「只看到前两项、点了没反应、要滑两次才关」。这里直接全展开，
+        // 并跳过半折叠态，往下滑一次就关闭。
+        // 注意 material 1.12.0 在 show() 前 behavior 可能为 null，放 OnShowListener 里取。
+        sheet.setOnShowListener { d ->
+            val b = (d as? com.google.android.material.bottomsheet.BottomSheetDialog)
+                ?.behavior
+            if (b != null) {
+                b.skipCollapsed = true
+                b.state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
         sheet.show()
     }
 

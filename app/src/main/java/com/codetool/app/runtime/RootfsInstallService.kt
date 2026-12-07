@@ -88,16 +88,16 @@ class RootfsInstallService : Service() {
     private fun sendProgress(percent: Int, done: Boolean = false, error: String? = null) {
         val ctx = applicationContext
         if (done) {
-            ctx.sendBroadcast(Intent(BROADCAST_PROGRESS)
+            ctx.sendBroadcast(Intent(BROADCAST_PROGRESS).setPackage(ctx.packageName)
                 .putExtra(EXTRA_DONE, true).putExtra(EXTRA_PERCENT, 100))
             notify(100, "Linux 系统解压完成")
         } else if (error != null) {
-            ctx.sendBroadcast(Intent(BROADCAST_PROGRESS)
+            ctx.sendBroadcast(Intent(BROADCAST_PROGRESS).setPackage(ctx.packageName)
                 .putExtra(EXTRA_ERROR, error))
             notify(-1, "解压失败：$error")
         } else if (percent != lastPercent) {
             lastPercent = percent
-            ctx.sendBroadcast(Intent(BROADCAST_PROGRESS)
+            ctx.sendBroadcast(Intent(BROADCAST_PROGRESS).setPackage(ctx.packageName)
                 .putExtra(EXTRA_PERCENT, percent))
             notify(percent, "正在解压 Linux 系统… $percent%")
         }
