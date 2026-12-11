@@ -2,6 +2,7 @@ package com.codetool.app.runtime
 
 import android.content.Context
 import android.util.Log
+import com.codetool.app.gpu.GpuRuntime
 import com.codetool.app.util.AppSettings
 import java.io.File
 
@@ -138,6 +139,11 @@ class TawcrootRuntime private constructor(private val context: Context) {
             // 容器内直接用发行版自带的 /usr/share/X11/xkb，必须移除该变量。
             remove("XKB_CONFIG_ROOT")
             remove("TAWC_XKB_CONFIG_ROOT")
+            // GPU 总开关打开且驱动就绪时才注入 ICD（Vulkan 应用/计算可直接用）；
+            // GL 不在这里强制 zink，避免从终端/脚本拉起的 GUI 黑屏。
+            if (GpuRuntime.isEnabled(context)) {
+                put("VK_ICD_FILENAMES", GpuRuntime.ICD_GUEST)
+            }
         }
         return pb.start()
     }
@@ -284,6 +290,29 @@ class TawcrootRuntime private constructor(private val context: Context) {
                 pm.parentFile?.mkdirs()
                 pm.writeText(pmScript)
                 pm.setExecutable(true, false)
+            }
+
+            // 注入 GPU 安装脚本：驱动 gzip 由 App 暂存到 /usr/share/tawc/gpu/，
+            // 脚本负责 apt 依赖 + 解压 + ICD/自检。单一来源 assets/scripts/04-gpu.sh。
+            val gpu = File(rootfsDir, "usr/local/bin/04-gpu.sh")
+            val gpuScript = runCatching {
+                context.assets.open("scripts/04-gpu.sh").bufferedReader().use { it.readText() }
+            }.getOrNull()
+            if (gpuScript != null && (!gpu.exists() || gpu.readText() != gpuScript)) {
+                gpu.parentFile?.mkdirs()
+                gpu.writeText(gpuScript)
+                gpu.setExecutable(true, false)
+            }
+
+            // 注入 GPU 测试脚本：合成器桌面「GPU 测试」调用，结果写 /usr/share/tawc/logs/。
+            val gpuTest = File(rootfsDir, "usr/local/bin/gpu-test.sh")
+            val gpuTestScript = runCatching {
+                context.assets.open("scripts/gpu-test.sh").bufferedReader().use { it.readText() }
+            }.getOrNull()
+            if (gpuTestScript != null && (!gpuTest.exists() || gpuTest.readText() != gpuTestScript)) {
+                gpuTest.parentFile?.mkdirs()
+                gpuTest.writeText(gpuTestScript)
+                gpuTest.setExecutable(true, false)
             }
 
             // 模型能力「默认就绪」：容器一启动就把内置 skill 与 MCP server 写进 CLI

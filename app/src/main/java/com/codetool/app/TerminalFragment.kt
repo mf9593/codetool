@@ -2,7 +2,10 @@ package com.codetool.app
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.Log
@@ -22,6 +25,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.codetool.app.runtime.RootfsManager
 import com.codetool.app.terminal.TerminalSessionManager
 import com.codetool.app.util.AppSettings
 import com.codetool.app.util.FileLog
@@ -33,6 +37,10 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textview.MaterialTextView
 import com.termux.view.TerminalView
 import com.termux.terminal.TerminalSession
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.io.PrintWriter
 import java.io.StringWriter
 
@@ -386,6 +394,14 @@ class TerminalFragment : Fragment() {
     private var tabBar: LinearLayout? = null
     private var tabScroll: HorizontalScrollView? = null
     private var addingTab = false
+
+    /**
+     * 终端页「图」按钮：选择图片 → 复制到 OpenCode 项目目录 → 在输入框插入 `@相对路径`。
+     * 用 GetContent 而不是相册 MediaStore：API 26+ 都可用，不需要读相册权限。
+     */
+    private val aiImagePicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> if (uri != null) confirmInsertImageToAi(uri) }
     /** 首帧遮罩是否已揭开（只在第一次 attach 时盖一次）。 */
     private var maskRevealed = false
 
@@ -858,7 +874,7 @@ class TerminalFragment : Fragment() {
             "AI_AGENT" -> "选择 Agent\nCtrl+X 然后 A"
             "AI_VARIANTS" -> "切换思考程度（variants 档位）\n点击输入 /variants"
             "AI_JUMPMSG" -> "跳转到消息\nCtrl+X 然后 G"
-            "AI_EXPORT" -> "导出会话到编辑器\nCtrl+X 然后 X"
+            "AI_IMAGE" -> "选择图片插入 AI 输入框\n保存到当前 AI 项目根目录，并插入 @文件名"
             "AI_CLOSETAB" -> "关闭当前标签页\nCtrl+X 然后 W"
             "AI_RENAME" -> "重命名当前会话\nCtrl+R"
             else -> null
@@ -995,7 +1011,7 @@ class TerminalFragment : Fragment() {
         // 排序：@ $ 最前（不要尾部）→ ^P ^R（两个字符键）→ ^X 双组合键（M L C ↵ …）。
         // ^X ↵（Ctrl+X+回车）放第一行最右；^X N 顺延到第二行首位。
         // ^X 组合：M=Switch model L=Switch session N=New session ↵=Queue prompt C=压缩会话
-        // U=撤销上一条 Q=退出 A=选择 Agent B=切换侧边栏 G=跳转到消息 X=导出会话到编辑器 W=关闭当前标签页；
+        // U=撤销上一条 Q=退出 A=选择 Agent B=切换侧边栏 G=跳转到消息 X=选图插入 @引用 W=关闭当前标签页；
         // ^P=Open settings ^R=重命名会话。（^O 在 mimo 用不了且 opencode 低频，已移除）
         val row3 = listOf(
             Triple("AT", "@", 0), Triple("DOLLAR", "\$", 0),
@@ -1010,7 +1026,8 @@ class TerminalFragment : Fragment() {
             // 原「切换侧边栏 ^X B」改为 /variants 快捷键：点击直接向 AI 输入框输入 /variants
             // （切换 mimo 思考档位）。标签用 /v（40dp 按钮放不下 /variants 全名），长按提示见 aiHintFor。
             Triple("AI_VARIANTS", "/v", 0), Triple("AI_JUMPMSG", "^X G", 0),
-            Triple("AI_EXPORT", "^X X", 0), Triple("AI_CLOSETAB", "^X W", 0)
+            // ^X X（导出会话）低频，改为图片图标：选图插入 @引用到 AI 输入框
+            Triple("AI_IMAGE", "", R.drawable.ic_image), Triple("AI_CLOSETAB", "^X W", 0)
         )
         val pages = listOf(listOf(row1, row2), listOf(row3, row4))
 
@@ -1053,7 +1070,7 @@ class TerminalFragment : Fragment() {
             "AI_AGENT" -> sendAiCommand('a')    // ^X 然后 a = 选择 Agent
             "AI_VARIANTS" -> sendAiText("/variants") // 直接输入 /variants 到 AI 输入框（mimo 切思考档位）
             "AI_JUMPMSG" -> sendAiCommand('g')  // ^X 然后 g = 跳转到消息
-            "AI_EXPORT" -> sendAiCommand('x')   // ^X 然后 x = 导出会话到编辑器
+            "AI_IMAGE" -> aiImagePicker.launch("image/*") // 选图 → 插入 @引用
             "AI_CLOSETAB" -> sendAiCommand('w') // ^X 然后 w = 关闭当前标签页
             "AI_RENAME" -> { if (sendShortcutBytes("CTRL_R")) vibrateKey(false) } // Ctrl+R = 重命名会话
             else -> {
@@ -1083,6 +1100,163 @@ class TerminalFragment : Fragment() {
         }
         aiCmdRunnable = r
         keyRepeatHandler.postDelayed(r, 300)
+    }
+
+    /**
+     * 选图后：复制到当前 AI 项目根目录，并在当前 AI 输入框插入 `@文件名`。
+     * OpenCode 的 @ 文件选择器会把该引用变成图片附件（模型需支持图片）；
+     * @ 搜不到时可在弹窗里选「路径模式」，插入绝对路径由模型用 read 读取。
+     *
+     * 只插入文本、不自动回车：避免在 shell 提示符或选择器未打开时误提交。
+     * 项目目录靠扫 /proc 里的 opencode/mimo 进程，属于 IO，必须放后台线程。
+     */
+    private fun confirmInsertImageToAi(uri: Uri) {
+        val ctx = requireContext()
+        Thread {
+            val project = aiTuiProjectDir(ctx)
+                ?: File("/storage/emulated/0/Download/code").takeIf { it.isDirectory }
+                ?: ctx.getExternalFilesDir(null)
+            activity?.runOnUiThread {
+                if (!isAdded) return@runOnUiThread
+                if (project == null) {
+                    Toast.makeText(ctx, "找不到可写目录", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                showInsertImageDialog(ctx, uri, project)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun showInsertImageDialog(ctx: Context, uri: Uri, project: File) {
+        val mime = ctx.contentResolver.getType(uri).orEmpty()
+        val supported = mime.contains("png", true) || mime.contains("jpeg", true) ||
+            mime.contains("jpg", true) || mime.contains("gif", true) || mime.contains("webp", true)
+        val ext = when {
+            supported && (mime.contains("jpeg", true) || mime.contains("jpg", true)) -> "jpg"
+            supported && mime.contains("gif", true) -> "gif"
+            supported && mime.contains("webp", true) -> "webp"
+            else -> "png" // 其它格式（HEIC/HEIF/BMP…）转 PNG
+        }
+        // 带毫秒：同一秒连选两张图时不会互相覆盖（否则两个 @ 引用会指向同一文件）。
+        val name = "codetool-img-" + SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US)
+            .format(Date()) + "." + ext
+        // 放在会话根目录（不是子目录）：部分版本的 @ 搜索只命中根目录/文件名，子目录路径会提示 No matching。
+        val out = File(project, name)
+        val rel = name
+        val abs = out.absolutePath
+
+        fun copyThen(insert: String, hint: String) {
+            Thread {
+                var err: String? = null
+                val ok = runCatching {
+                    if (supported) {
+                        ctx.contentResolver.openInputStream(uri)?.use { input ->
+                            out.outputStream().use { o -> input.copyTo(o, 1 shl 16) }
+                        }
+                    } else {
+                        // HEIC/HEIF/BMP 等 OpenCode 不认：解码后统一压成 PNG
+                        val bmp = ctx.contentResolver.openInputStream(uri)?.use {
+                            BitmapFactory.decodeStream(it)
+                        } ?: return@runCatching false
+                        out.outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) }
+                        bmp.recycle()
+                    }
+                    // 让相册 / 第三方看图应用也能读（共享存储上默认可能只有本 App 可读）。
+                    out.setReadable(true, false)
+                    out.isFile && out.length() > 0
+                }.getOrElse { e ->
+                    err = e.message ?: e.javaClass.simpleName
+                    false
+                }
+                // 日志在后台线程写（FileLog 是同步文件 IO，别放主线程）。
+                if (ok) {
+                    com.codetool.app.util.FileLog.i(ctx, "Terminal", "图片已保存：$abs（${out.length()} 字节）")
+                } else {
+                    com.codetool.app.util.FileLog.w(ctx, "Terminal", "图片保存失败 $abs：${err ?: "未知"}")
+                }
+                activity?.runOnUiThread {
+                    if (!isAdded) return@runOnUiThread
+                    if (!ok) {
+                        Toast.makeText(
+                            ctx,
+                            "图片保存失败（${err ?: "未知原因"}）\n$abs",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@runOnUiThread
+                    }
+                    if (TerminalTabs.activeSession() == null) {
+                        Toast.makeText(ctx, "终端未就绪，图片已保存：$abs", Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    sendAiText(insert)
+                    // 明确带上落盘路径：文件管理页默认在 Download/codetool，
+                    // 图片实际在 AI 项目根目录，不给路径用户会以为没保存。
+                    Toast.makeText(ctx, "$hint\n图片：$abs", Toast.LENGTH_LONG).show()
+                }
+            }.start()
+        }
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("插入图片到 AI 输入框")
+            .setMessage(
+                "图片保存到：\n$abs\n\n" +
+                    "· @引用：插入 @$rel 并在末尾补一个空格，结束 @ 补全后可直接继续输入文字。\n" +
+                    "· 路径模式：插入「请读取并分析这张图片：$abs」，由模型用 read 工具读取图片（@ 搜不到图片时用这个）。"
+            )
+            .setPositiveButton("@引用") { _, _ ->
+                // 末尾补空格：@ 引用后直接接着打字会继续触发「No matching files / agents /
+                // references」补全提示，补一个空格可结束 @ 引用、让后续文字按普通文本输入。
+                copyThen(
+                    " @$rel ",
+                    "已插入 @$rel 并补空格"
+                )
+            }
+            .setNeutralButton("路径模式") { _, _ ->
+                copyThen(
+                    " 请读取并分析这张图片：$abs ",
+                    "已插入图片路径，发送后模型会用 read 读取"
+                )
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /**
+     * 找当前 AI TUI（opencode / mimo）的项目目录：扫 /proc 里 cmdline 含
+     * opencode / mimo / mimocode 的进程，排除 `serve`（cwd 是 rootfs/root）
+     * 和 rootfs 内路径；只接受共享存储下的目录。
+     * 找不到返回 null，由调用方回退到默认工作区。
+     * 注意：会 listFiles(/proc) + readlink，必须在后台线程调用。
+     */
+    private fun aiTuiProjectDir(ctx: Context): File? {
+        val rootfs = runCatching {
+            RootfsManager.get(ctx).containerRoot.canonicalPath
+        }.getOrDefault("")
+        return try {
+            File("/proc").listFiles()
+                ?.asSequence()
+                ?.filter { it.isDirectory && it.name.all { c -> c.isDigit() } }
+                ?.mapNotNull { pidDir ->
+                    val cmd = runCatching {
+                        File(pidDir, "cmdline").readBytes().toString(Charsets.UTF_8)
+                            .replace('\u0000', ' ')
+                    }.getOrNull() ?: return@mapNotNull null
+                    val isTui = cmd.contains("opencode") || cmd.contains("mimo") ||
+                        cmd.contains("mimocode")
+                    if (!isTui || cmd.contains(" serve")) return@mapNotNull null
+                    val cwd = runCatching { File(pidDir, "cwd").canonicalFile }.getOrNull()
+                        ?: return@mapNotNull null
+                    if (!cwd.isDirectory) return@mapNotNull null
+                    if (rootfs.isNotEmpty() && cwd.path.startsWith(rootfs)) return@mapNotNull null
+                    if (!cwd.path.startsWith("/storage/") && !cwd.path.startsWith("/sdcard/")) {
+                        return@mapNotNull null
+                    }
+                    cwd
+                }
+                ?.firstOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     /**

@@ -74,7 +74,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="预置地址仅供参考，请按服务商文档核对并点「测试连接」确认；从 CLI 导入的模型不自动填地址。"
+            android:text="支持 http:// 局域网地址（如 http://192.168.1.5:11434/v1）；预置地址仅供参考，请按服务商文档核对并点「测试连接」确认；从 CLI 导入的模型不自动填地址。"
             android:textAppearance="?attr/textAppearanceBodySmall"
             android:textColor="?attr/colorOnSurfaceVariant" />
 

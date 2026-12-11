@@ -380,7 +380,7 @@ class AiModelsFragment : Fragment() {
             provider = currentProvider?.id.orEmpty(),
             modelId = etModel.text?.toString()?.trim().orEmpty(),
             apiKey = etKey.text?.toString()?.trim().orEmpty(),
-            baseUrl = etBaseUrl.text?.toString()?.trim().orEmpty(),
+            baseUrl = AiModelManager.normalizeBaseUrl(etBaseUrl.text?.toString()?.trim().orEmpty()),
             apiType = AiModelManager.ApiType.fromPosition(spAiApiType.selectedItemPosition),
             enabled = swAiEnabled.isChecked,
             target = target,
@@ -608,9 +608,31 @@ class AiModelsFragment : Fragment() {
         var target = "mimo"
         var fetched: List<AiModelManager.FetchedModel> = emptyList()
 
+        // 已保存模型里同服务商/同 Base URL 的 Key：从服务商获取模型时自动带出，
+        // 避免用户以为「保存过 Key 就会自动用」，结果服务端返回 401。
+        val savedModels = AiModelManager.listModels(ctx)
+        fun savedKeyFor(p: AiModelManager.Provider): String {
+            val byProvider = savedModels.firstOrNull {
+                it.provider == p.id && it.apiKey.isNotBlank()
+            }?.apiKey
+            if (!byProvider.isNullOrEmpty()) return byProvider
+            val targetUrl = AiModelManager.normalizeBaseUrl(p.baseUrl)
+            return savedModels.firstOrNull {
+                it.apiKey.isNotBlank() && it.baseUrl.isNotBlank() &&
+                    AiModelManager.normalizeBaseUrl(it.baseUrl) == targetUrl
+            }?.apiKey.orEmpty()
+        }
+        var lastProviderId: String? = null
         fun applyProvider(p: AiModelManager.Provider) {
+            // 切换服务商时必须换 Key：把 A 的 Key 发给 B，服务端只会回 401，
+            // 用户很难看出是「上一个服务商的 Key 没清掉」。同服务商重复调用不动用户输入。
+            val changed = lastProviderId != null && lastProviderId != p.id
             currentProvider = p
             etBaseUrl.setText(p.baseUrl)
+            if (etKey.text.isNullOrBlank() || changed) {
+                etKey.setText(savedKeyFor(p))
+            }
+            lastProviderId = p.id
         }
 
         spProvider.setSelection(0, false)
@@ -645,7 +667,7 @@ class AiModelsFragment : Fragment() {
         fun baseModel() = AiModelManager.Model(
             provider = currentProvider?.id.orEmpty(),
             apiKey = etKey.text?.toString()?.trim().orEmpty(),
-            baseUrl = etBaseUrl.text?.toString()?.trim().orEmpty(),
+            baseUrl = AiModelManager.normalizeBaseUrl(etBaseUrl.text?.toString()?.trim().orEmpty()),
             target = target,
         )
 
@@ -758,7 +780,9 @@ class AiModelsFragment : Fragment() {
                     toast("Provider ID 与 API 地址必填")
                     return@setPositiveButton
                 }
-                val p = AiModelManager.Provider(id, label, url, models, builtin = false)
+                val p = AiModelManager.Provider(
+                    id, label, AiModelManager.normalizeBaseUrl(url), models, builtin = false
+                )
                 if (!AiModelManager.addCustomProvider(ctx, p)) {
                     toast("保存失败：ID 为空或与已有服务商重复")
                     return@setPositiveButton

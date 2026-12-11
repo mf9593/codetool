@@ -17,6 +17,7 @@ import android.text.util.Linkify
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
@@ -75,6 +76,79 @@ class MainActivity : AppCompatActivity() {
     /** 当前页位置（用于键盘切换按钮的显隐）。 */
     private var currentPage = 0
 
+    private lateinit var toolbarView: com.google.android.material.appbar.MaterialToolbar
+    private val burnInHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var titleIconsVisible = true
+    private var imeVisible = false
+    private var burnInShift = 0
+    private val burnInShiftRunnable = object : Runnable {
+        override fun run() {
+            if (!::toolbarView.isInitialized) return
+            val offsets = intArrayOf(0, 2, 0, -2)
+            burnInShift = (burnInShift + 1) % offsets.size
+            val px = offsets[burnInShift] * resources.displayMetrics.density
+            toolbarView.animate().translationX(px).setDuration(600).start()
+            burnInHandler.postDelayed(this, 90_000L)
+        }
+    }
+    private val hideIconsRunnable: Runnable = object : Runnable {
+        override fun run() {
+            if (!::toolbarView.isInitialized) return
+            // 输入法弹出/打字期间不隐藏；持续续期
+            if (imeVisible) {
+                burnInHandler.postDelayed(this, 15_000L)
+                return
+            }
+            if (titleIconsVisible) {
+                titleIconsVisible = false
+                invalidateOptionsMenu()
+            }
+        }
+    }
+
+    /** 任意触摸/按键/切页/弹输入法时显示标题栏图标，并重新计时；闲置 15 秒隐藏图标。 */
+    private fun showTitleIcons() {
+        if (!::toolbarView.isInitialized) return
+        if (!titleIconsVisible) {
+            titleIconsVisible = true
+            invalidateOptionsMenu()
+        }
+        burnInHandler.removeCallbacks(hideIconsRunnable)
+        if (AppSettings.titleBarBurnIn(this)) {
+            burnInHandler.postDelayed(hideIconsRunnable, 15_000L)
+        }
+    }
+
+    /** 标题栏防烧屏：图标闲置 15 秒隐藏；标题文字每 90 秒 ±2dp 像素偏移。 */
+    private fun startBurnInProtection() {
+        burnInHandler.removeCallbacks(burnInShiftRunnable)
+        burnInHandler.removeCallbacks(hideIconsRunnable)
+        if (!::toolbarView.isInitialized) return
+        toolbarView.animate().cancel()
+        toolbarView.translationX = 0f
+        titleIconsVisible = true
+        invalidateOptionsMenu()
+        if (!AppSettings.titleBarBurnIn(this)) return
+        burnInHandler.postDelayed(burnInShiftRunnable, 90_000L)
+        burnInHandler.postDelayed(hideIconsRunnable, 15_000L)
+    }
+
+    private fun stopBurnInProtection() {
+        burnInHandler.removeCallbacks(burnInShiftRunnable)
+        burnInHandler.removeCallbacks(hideIconsRunnable)
+        if (::toolbarView.isInitialized) {
+            toolbarView.animate().cancel()
+            toolbarView.translationX = 0f
+        }
+        titleIconsVisible = true
+        invalidateOptionsMenu()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        showTitleIcons()
+    }
+
     companion object {
         /** 上次所在首页 tab 页码（内存变量，进程存活期间有效）。
          *  返回桌面通知栏还在=进程没死=恢复到该页；完全退出/杀进程=归零=回首页。 */
@@ -108,6 +182,7 @@ class MainActivity : AppCompatActivity() {
 
         // 用 Toolbar 替代默认 ActionBar（消除双标题栏）
         val toolbar = findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
+        toolbarView = toolbar
         setSupportActionBar(toolbar)
 
         applySystemInsets(toolbar)
@@ -161,6 +236,7 @@ class MainActivity : AppCompatActivity() {
                 lastPage = position
                 // 键盘切换按钮仅终端页显示
                 invalidateOptionsMenu()
+                showTitleIcons()
                 // 首页等非终端页收起输入法：offscreenPageLimit=全部会预创建 TerminalFragment，
                 // 其 TerminalView.requestFocus() 会在冷启动时抢焦点弹键盘。
                 hideImeUnlessTerminal(position)
@@ -245,6 +321,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        startBurnInProtection()
         // 冷启动 / 热恢复兜底：默认首页不该弹输入法。
         // ViewPager 预加载的 TerminalFragment 会在稍后异步 requestFocus 弹 IME，
         // 单次 hide 会与之竞态（时弹时不弹），故立即 + 延迟各收一次。
@@ -275,6 +352,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        stopBurnInProtection()
         scheduleHandler.removeCallbacksAndMessages(null)
         hideImeRunnable1?.let { window.decorView.removeCallbacks(it) }
         hideImeRunnable2?.let { window.decorView.removeCallbacks(it) }
@@ -362,14 +440,18 @@ class MainActivity : AppCompatActivity() {
             nav.updatePadding(bottom = navBars.bottom)
 
             // 键盘弹出：隐藏底栏，终端页获得全高度（避免拉伸）
-            val imeVisible = ime.bottom > 0
-            if (imeVisible) {
+            val imeNow = ime.bottom > 0
+            if (imeNow != imeVisible) {
+                imeVisible = imeNow
+                showTitleIcons()
+            }
+            if (imeNow) {
                 nav.visibility = View.GONE
             } else {
                 nav.visibility = View.VISIBLE
             }
             // IME 作为 viewPager 底部 padding，让终端 resize 到键盘上方
-            viewPager.updatePadding(bottom = if (imeVisible) ime.bottom else 0)
+            viewPager.updatePadding(bottom = if (imeNow) ime.bottom else 0)
             // 强制终端 resize（否则输入法弹出时终端不刷新，等隐藏才更新）
             viewPager.post { TerminalFragment.instance?.resizeTerminal() }
             insets
@@ -460,6 +542,9 @@ class MainActivity : AppCompatActivity() {
         logFilter.icon?.mutate()?.setTint(iconColor)
         logFilter.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         logFilter.isVisible = currentPage == 4
+        if (!titleIconsVisible) {
+            for (i in 0 until menu.size()) menu.getItem(i).isVisible = false
+        }
         return true
     }
 
@@ -713,13 +798,17 @@ class MainActivity : AppCompatActivity() {
             Triple("CTRL", "Ctrl 修饰", 0), Triple("SHIFT", "Shift 修饰", 0), Triple("/", "输入 /", 0),
         )
         val p2 = listOf(
-            "Ctrl+X 然后 M" to "切换模型", "Ctrl+X 然后 L" to "切换会话",
-            "Ctrl+X 然后 N" to "新建会话", "Ctrl+X 然后 ↵" to "排队发送提示（稍后处理）",
-            "Ctrl+X 然后 U" to "撤销上一条消息", "Ctrl+X 然后 Q" to "退出",
-            "Ctrl+X 然后 A" to "选择 Agent",
-            "Ctrl+X 然后 G" to "跳转到消息", "Ctrl+X 然后 X" to "导出会话到编辑器",
-            "Ctrl+X 然后 W" to "关闭当前标签页", "^P" to "打开设置", "^O" to "最近会话 + 项目一起开",
-            "^R" to "重命名当前会话", "/v" to "输入 /variants（mimo 切换思考档位）",
+            Triple("Ctrl+X 然后 M", "切换模型", 0), Triple("Ctrl+X 然后 L", "切换会话", 0),
+            Triple("Ctrl+X 然后 N", "新建会话", 0), Triple("Ctrl+X 然后 ↵", "排队发送提示（稍后处理）", 0),
+            Triple("Ctrl+X 然后 U", "撤销上一条消息", 0), Triple("Ctrl+X 然后 Q", "退出", 0),
+            Triple("Ctrl+X 然后 A", "选择 Agent", 0),
+            Triple("Ctrl+X 然后 G", "跳转到消息", 0),
+            Triple("", "选择图片插入 AI 输入框（opencode / mimo）", R.drawable.ic_image),
+            Triple("Ctrl+X 然后 W", "关闭当前标签页", 0),
+            Triple("^P", "打开设置", 0),
+            Triple("^O", "最近会话 + 项目一起开", 0),
+            Triple("^R", "重命名当前会话", 0),
+            Triple("/v", "输入 /variants（mimo 切换思考档位）", 0),
         )
 
         val col = android.widget.LinearLayout(this).apply {
@@ -730,7 +819,7 @@ class MainActivity : AppCompatActivity() {
         col.addView(sectionTitle("【第一页】"))
         for ((k, v, i) in p1) col.addView(rowLine(k, v, i))
         col.addView(sectionTitle("【第二页】AI 工具命令面板"))
-        for ((k, v) in p2) col.addView(rowLine(k, v))
+        for ((k, v, i) in p2) col.addView(rowLine(k, v, i))
 
         // 思考程度切换：mimo 内置命令 /variants（或 Ctrl+T），app 内也可选档位直接写 CLI 配置。
         col.addView(sectionTitle("【思考程度切换】"))
@@ -954,6 +1043,21 @@ class MainActivity : AppCompatActivity() {
         }
         vibStrengthLabel.visibility = if (AppSettings.terminalVibration(this@MainActivity))
             android.view.View.VISIBLE else android.view.View.GONE
+
+        // ---- 标题栏防烧屏 ----
+        container.addView(android.widget.TextView(this).apply {
+            text = "显示"
+            textSize = 16f
+            setPadding(0, dp(16), 0, dp(0))
+        })
+        addSwitchRow(
+            container,
+            "标题栏图标闲置隐藏（防烧屏）",
+            AppSettings.titleBarBurnIn(this)
+        ) { on ->
+            AppSettings.setTitleBarBurnIn(this, on)
+            if (on) startBurnInProtection() else stopBurnInProtection()
+        }
 
         val valueText = android.widget.TextView(this).apply {
             text = "${AppSettings.fontSize(this@MainActivity)}dp"

@@ -24,6 +24,9 @@ object AppSettings {
     private const val KEY_DL_REPO = "dl_repo"
     private const val KEY_DL_MIRROR_ON = "dl_mirror_on"
     private const val KEY_DL_MIRROR_PREFIX = "dl_mirror_prefix"
+    private const val KEY_GPU_ACCEL = "gpu_accel"
+    private const val KEY_GPU_ENABLED = "gpu_enabled"
+    private const val KEY_TITLE_BAR_BURN_IN = "title_bar_burn_in"
 
     /** 默认终端字号（dp）。Termux 默认 14，这里调大。 */
     const val DEFAULT_FONT_SIZE = 30
@@ -275,6 +278,48 @@ object AppSettings {
     fun setDownloadMirrorPrefix(context: Context, prefix: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_DL_MIRROR_PREFIX, prefix.trim()).apply()
+    }
+
+    // ---------------- GPU 加速（B1，实验） ----------------
+
+    /**
+     * GPU 总开关（默认开）。
+     * 实际是否生效还要求：设备是受支持的 Adreno（/dev/kgsl-3d0）、驱动已安装、且容器内
+     * `/etc/codetool/gpu-enabled` 不是 `0`。非骁龙机型不会注入任何 GPU 环境。
+     */
+    fun gpuEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GPU_ENABLED, true)
+
+    fun setGpuEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_GPU_ENABLED, enabled).apply()
+    }
+
+    /**
+     * 桌面 GUI 是否走 GPU（zink）。
+     * 默认关闭：容器拿不到 DRM/dma-buf，部分 Electron/Chromium 应用强行要 GPU 会黑屏，
+     * 所以保持 llvmpipe 为安全默认，用户显式开启后仅对**之后启动**的桌面应用生效。
+     */
+    fun gpuAccel(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GPU_ACCEL, false)
+
+    fun setGpuAccel(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_GPU_ACCEL, enabled).apply()
+    }
+
+    // ---------------- 标题栏防烧屏 ----------------
+
+    /** 标题栏定时像素偏移 + 闲置变暗（防 OLED 静态图标残影），默认开。 */
+    fun titleBarBurnIn(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TITLE_BAR_BURN_IN, true)
+
+    fun setTitleBarBurnIn(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_TITLE_BAR_BURN_IN, enabled).apply()
     }
 
 }

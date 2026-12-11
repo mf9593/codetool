@@ -16,6 +16,23 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            version = "2.1.0",
+            date = "2026-12-10",
+            items = listOf(
+                "新增「GPU 加速（实验）」：工具 → 包管理可一键安装容器 GPU 驱动（KGSL 版 Turnip，随包分发）；安装脚本自动用 apt 补齐 Vulkan loader / Mesa / xcb 依赖并在终端显示自检结果。仅高通骁龙 / Adreno 生效（联发科 Mali 暂不支持）；终端自动注入 VK_ICD_FILENAMES，Vulkan 应用/计算可直接使用；需要 GL 的程序用 gpu-run 启动。",
+                "GPU 增加总开关（默认开，但仅 Adreno + 驱动已安装时生效）；非骁龙机型不注入任何 GPU 环境。gpu-run 启动前预检，总开关关闭或驱动不可用时自动回退 llvmpipe 软件渲染，避免黑屏。",
+                "合成器桌面新增「GPU 测试」图标：容器内实时渲染约 60 秒动画（每 0.1 秒刷新预览帧），窗口可滚动、底部按钮固定可见；显示引擎（GPU/软件）、Renderer、FPS 和渲染图；绿色=GPU，橙色=软件渲染，可直接判断加速是否生效。",
+                "终端选图修复：图片改为保存在会话根目录并用 @文件名 插入（不再用 codetool-images/ 子目录路径，避免 @ 搜索提示 No matching）；@ 仍搜不到时可在弹窗选「路径模式」，插入绝对路径由模型 read 工具读取图片。",
+                "终端底部快捷键 ^X X（原“导出会话”）改为相册/图片图标：选择图片保存到当前 AI 项目（opencode / mimo）根目录，并把 @文件名 插入输入框；@ 搜不到时可在弹窗选「路径模式」插入绝对路径；顶部「说明」弹窗同步移除导出会话、加入图片图标说明。",
+                "合成器不再额外持有常亮，完全跟随系统「屏幕超时」自动熄屏（任务靠前台服务/部分唤醒锁继续运行）；终端页不额外常亮。标题栏防烧屏：标题栏图标闲置 15 秒自动隐藏，任意触摸/按键/切换页面/弹出输入法立即显示（输入法打字期间不隐藏）；标题文字每 90 秒做 ±2dp 像素偏移；终端设置 → 显示 可关闭。",
+                "从服务商获取模型：Base URL 自动去掉误填的 /models、/chat/completions、/responses 端点，并合并重复的 /v1/v1；404 错误会显示实际请求 URL，便于核对。",
+                "AI 模型页支持 http:// 局域网地址：允许明文 HTTP（Network Security Config），地址自动补 http:// 并去掉末尾 /；测试连接 / 获取模型列表恢复可用；自签名 https 可信任用户安装的 CA。API Key 输入框带眼睛图标，可切换明文核对；从服务商获取模型时会按同 provider / 同 Base URL 预填已保存模型的 Key。",
+                "Anthropic 服务商改用原生 Messages 协议：测试连接 / 获取模型走 x-api-key + anthropic-version，聊天走 POST /messages（不再按 OpenAI 兼容协议发 Bearer + /chat/completions，修复 401/404）；同步 opencode 时写入 @opencode/ai/providers/anthropic 运行时包。",
+                "桌面应用 GPU 为实验开关：默认仍用 llvmpipe（避免 Electron/Chromium 强行要 GPU 黑屏），开启后仅对之后启动的桌面应用生效；状态卡显示 GPU 型号与驱动安装状态。",
+                "说明：本机 App 域只能访问 /dev/kgsl-3d0，/dev/dri 与 /dev/dma_heap 被 SELinux 拒绝，因此标准 GTK/Chromium 仍可能回退软件渲染；零拷贝合成需要后续宿主 buffer 方案。",
+            ),
+        ),
+        Entry(
             version = "2.0.9",
             date = "2026-12-06",
             items = listOf(

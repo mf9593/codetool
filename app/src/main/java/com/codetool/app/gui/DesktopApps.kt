@@ -2,8 +2,10 @@ package com.codetool.app.gui
 
 import android.content.Context
 import com.codetool.app.R
+import com.codetool.app.gpu.GpuRuntime
 import com.codetool.app.runtime.KeepAliveService
 import com.codetool.app.runtime.RootfsManager
+import com.codetool.app.util.AppSettings
 import com.codetool.app.util.FileLog
 import java.io.File
 
@@ -191,6 +193,15 @@ object DesktopApps {
                 "mkdir -p /root/.config/qterminal.org\n" +
                 "[ -f /root/.config/qterminal.org/qterminal.ini ] || printf '[General]\\nfontFamily=DejaVu Sans Mono\\nfontSize=14\\n' > /root/.config/qterminal.org/qterminal.ini\n" +
                 "command -v qterminal >/dev/null 2>&1 && echo '[OK] qterminal 终端已可用' || echo '[ERROR] qterminal 未装上，看上方 apt 报错'",
+        ),
+        DesktopApp(
+            // 特殊入口：点击不会启动 Linux 程序，而是在合成器里弹 GPU 测试浮层
+            // （引擎 / Renderer / FPS / GPU 渲染图）。
+            id = "gpu-test",
+            name = "GPU 测试",
+            cmd = "gpu-test.sh",
+            iconRes = R.drawable.ic_display,
+            note = "看引擎/FPS",
         ),
     )
 
@@ -552,6 +563,27 @@ object DesktopApps {
             "    export DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID\n" +
             "  fi\n" +
             "fi\n"
+
+    /**
+     * 桌面应用启动环境。
+     *
+     * 默认始终 llvmpipe（安全）。GPU 总开关 + 桌面实验开关都打开时，启动命令会包一层
+     * `gpu-run`（见 [gpuWrap]），由它做驱动预检；预检失败自动回退软件渲染，
+     * 避免非骁龙/驱动异常机型出现黑屏。
+     */
+    fun envPrefix(ctx: Context): String = ENV_PREFIX
+
+    /**
+     * 需要 GPU 的桌面应用用 `gpu-run` 包一层：
+     * - 总开关关闭 / 非 Adreno / 未安装 → 原样返回（软件渲染）；
+     * - 打开时 `gpu-run` 内部再预检，失败自动回退 llvmpipe。
+     */
+    fun gpuWrap(ctx: Context, cmd: String): String =
+        if (AppSettings.gpuEnabled(ctx) && AppSettings.gpuAccel(ctx) && GpuRuntime.isEnabled(ctx)) {
+            "gpu-run " + cmd
+        } else {
+            cmd
+        }
 
     /**
      * 拉起 D-Bus 总线（session + system），供 spark-store 等需要 D-Bus 后端的

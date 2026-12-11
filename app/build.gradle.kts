@@ -15,8 +15,8 @@ android {
         applicationId = "com.codetool.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "2.0.9"
+        versionCode = 12
+        versionName = "2.1.0"
         // 只打 arm64（tawcroot 和 rootfs 都是 aarch64）
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -124,4 +124,9 @@ dependencies {
     // Termux 终端视图（源码集成，无 proot，纯终端 UI + emulator）
     implementation(project(":terminal-emulator"))
     implementation(project(":terminal-view"))
+
+    // JVM 单元测试（不随 APK 分发）。org.json 用真实实现：
+    // AGP 的 mockable android.jar 里 org.json 方法只会抛异常，测不了响应解析。
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

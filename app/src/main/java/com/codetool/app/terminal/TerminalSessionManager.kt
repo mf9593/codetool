@@ -15,6 +15,7 @@ import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import com.codetool.app.runtime.RootfsManager
 import com.codetool.app.runtime.TawcrootRuntime
+import com.codetool.app.gpu.GpuRuntime
 import com.codetool.app.util.AppSettings
 import com.codetool.app.util.FileLog
 
@@ -126,27 +127,32 @@ class TerminalSessionManager(private val context: Context) {
         //   argv[0]=args[0]。若 args[0] 是 "-r" 而程序是 libtawcroot.so，则 tawcroot 把 rootfs 当
         //   选项解析报 "unknown option"。所以 args 必须包含 shellPath 作为首个元素。
         val args = cmd
-        val env = arrayOf(
-            "HOME=/root",
-            "USER=root",
-            "SHELL=/bin/bash",
-            "TERM=xterm-256color",
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        val env = buildList {
+            add("HOME=/root")
+            add("USER=root")
+            add("SHELL=/bin/bash")
+            add("TERM=xterm-256color")
+            add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
             // 终端默认中文：rootfs 已预置 zh_CN locale（见 RootfsManager.ensureZhLocale），
             // 交互式 shell 用中文，apt/git 等提示随语言包走中文。
             // 注意：后台脚本（TawcrootRuntime.runCommand）仍用 C.UTF-8，避免脚本解析英文输出被翻译破坏。
-            "LANG=zh_CN.UTF-8",
-            "LC_ALL=zh_CN.UTF-8",
-            "LANGUAGE=zh_CN:zh",
+            add("LANG=zh_CN.UTF-8")
+            add("LC_ALL=zh_CN.UTF-8")
+            add("LANGUAGE=zh_CN:zh")
             // 容器统一按北京时间（UTC+8）：与 AI 模型定时切换、DeepSeek 高峰/闲时计费口径一致，
             // 终端里 date / 脚本取到的时间不再受 Android 系统时区影响。
-            "TZ=Asia/Shanghai",
+            add("TZ=Asia/Shanghai")
             // 合成器在 App 进程 setenv 了 TAWC_XKB_CONFIG_ROOT，Termux 的
             // createSubprocess 会把父进程环境合并进来 → chroot 内不可见的
             // XKB_CONFIG_ROOT 让 xkbcommon 失败，GUI 客户端段错误。必须清掉。
-            "XKB_CONFIG_ROOT=",
-            "TAWC_XKB_CONFIG_ROOT="
-        )
+            add("XKB_CONFIG_ROOT=")
+            add("TAWC_XKB_CONFIG_ROOT=")
+            // GPU 总开关打开且驱动就绪时才给 Vulkan 应用暴露 ICD；
+            // GL 仍默认 llvmpipe，需要 GPU GL 的程序用 `gpu-run <命令>`。
+            if (GpuRuntime.isEnabled(context)) {
+                add("VK_ICD_FILENAMES=" + GpuRuntime.ICD_GUEST)
+            }
+        }.toTypedArray()
         Log.i(TAG, "prepare: shell=$shellPath args=${args.joinToString(" ")}")
         // cwd 必须是 rootfs 路径：tawcroot chroot 到 rootfs 后，该 inode 即容器内 "/"，
         // 否则（如 cwd="/"）chroot 后 getcwd 失败 → bash 启动即退出。

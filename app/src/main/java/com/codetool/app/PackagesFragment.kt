@@ -7,10 +7,15 @@ import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import com.codetool.app.ai.AptMirror
+import com.codetool.app.gpu.GpuRuntime
 import com.codetool.app.gui.TawcCompositorActivity
+import com.codetool.app.util.AppSettings
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
 
 /**
  * 包管理页：常用动作，全部在终端里执行，输出实时可见。
@@ -260,6 +265,32 @@ class PackagesFragment : Fragment() {
                     putExtra(com.codetool.app.EnvSetupActivity.EXTRA_FIX_MODE, true)
                 })
             }
+
+        // GPU 加速（B1）：总开关 + 安装 + 桌面实验开关。
+        // 非 Adreno 机型总开关不可用，环境注入也会被 GpuRuntime.isEnabled 拦住。
+        v.findViewById<MaterialButton>(R.id.btnGpuInstall)?.setOnClickListener { installGpu() }
+        v.findViewById<MaterialSwitch>(R.id.switchGpuMaster)?.setOnClickListener { sw ->
+            val on = (sw as MaterialSwitch).isChecked
+            GpuRuntime.setEnabled(requireContext(), on)
+            if (!on) AppSettings.setGpuAccel(requireContext(), false)
+            Toast.makeText(
+                requireContext(),
+                if (on) "GPU 已启用：终端注入 ICD；桌面应用需再打开下面的子开关"
+                else "GPU 已关闭：终端与桌面都回退软件渲染（驱动保留，可随时再开）",
+                Toast.LENGTH_LONG
+            ).show()
+            refreshInstallStatus()
+        }
+        v.findViewById<MaterialSwitch>(R.id.switchGpuAccel)?.setOnClickListener { sw ->
+            val on = (sw as MaterialSwitch).isChecked
+            AppSettings.setGpuAccel(requireContext(), on)
+            Toast.makeText(
+                requireContext(),
+                if (on) "已开启：之后从桌面启动的应用会用 gpu-run（驱动异常自动回退软件渲染）"
+                else "已关闭：桌面应用继续使用 llvmpipe 软件渲染",
+                Toast.LENGTH_LONG
+            ).show()
+        }
         return v
     }
 
@@ -300,6 +331,81 @@ class PackagesFragment : Fragment() {
                         else "安装 MiMo Code"
         ocBtn?.text = if (oc.installed) installedText("opencode", oc.version)
                       else "安装 opencode（AI 编程助手）"
+
+        // GPU（B1）：只有设备受支持且驱动已安装，才允许打总开关/桌面开关。
+        val gpuStatus = view?.findViewById<TextView>(R.id.txtGpuStatus)
+        val gpuBtn = view?.findViewById<MaterialButton>(R.id.btnGpuInstall)
+        val gpuMaster = view?.findViewById<MaterialSwitch>(R.id.switchGpuMaster)
+        val gpuSwitch = view?.findViewById<MaterialSwitch>(R.id.switchGpuAccel)
+        val supported = GpuRuntime.supported()
+        val gpuInstalled = supported && GpuRuntime.isInstalled(ctx)
+        val gpuOn = gpuInstalled && AppSettings.gpuEnabled(ctx)
+        val model = GpuRuntime.model()
+        gpuStatus?.text = when {
+            !supported -> "未检测到受支持的 GPU（当前仅支持高通骁龙 / Adreno；联发科 Mali 暂不支持），不会注入 GPU 环境"
+            gpuOn -> "已启用：$model · Turnip (Mesa 27)\nVulkan 可用；需要 GL 的程序用 gpu-run 启动"
+            gpuInstalled -> "已安装但已关闭：$model（当前软件渲染，可随时打开总开关）"
+            else -> "检测到 $model · 驱动未安装（随包 3.3MB，安装时联网装 Mesa/Vulkan 依赖）"
+        }
+        gpuBtn?.text = if (gpuInstalled) "GPU 驱动已安装" else "安装 GPU 驱动（Turnip）"
+        gpuBtn?.isEnabled = supported && !gpuInstalled
+        gpuMaster?.isEnabled = gpuInstalled
+        gpuMaster?.isChecked = gpuOn
+        gpuSwitch?.isEnabled = gpuOn
+        gpuSwitch?.isChecked = gpuOn && AppSettings.gpuAccel(ctx)
+    }
+
+    /**
+     * 安装 GPU 驱动：
+     * 1. 后台把 APK 里的驱动 gzip 复制到 App share（容器内 /usr/share/tawc/gpu）；
+     * 2. 切到终端执行安装脚本（apt 依赖 → 解压 → ICD/自检），进度可见、失败可查。
+     */
+    private fun installGpu() {
+        val ctx = requireContext().applicationContext
+        val btn = view?.findViewById<MaterialButton>(R.id.btnGpuInstall) ?: return
+        btn.isEnabled = false
+        btn.text = "准备驱动文件…"
+        Thread {
+            val staged = GpuRuntime.stageDriver(ctx)
+            Handler(Looper.getMainLooper()).post {
+                if (!isAdded) return@post
+                if (!staged) {
+                    btn.isEnabled = true
+                    refreshInstallStatus()
+                    Toast.makeText(requireContext(), "驱动文件复制失败，详细信息见日志", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                btn.text = "安装中（见终端输出）…"
+                runInTerminal("安装 GPU 驱动", aptWaitLock + GpuRuntime.INSTALL_SCRIPT_GUEST)
+                pollGpuInstalled(ctx, android.os.SystemClock.elapsedRealtime())
+            }
+        }.start()
+    }
+
+    /**
+     * 安装脚本在终端里跑，没有回调；ViewPager 的页面切回来也不会重建视图，
+     * 不轮询的话按钮会一直停在「安装中…」直到 App 重新 resume。
+     * 轻量轮询安装标记（最多 10 分钟），装好后自动刷新状态卡。
+     */
+    private fun pollGpuInstalled(ctx: android.content.Context, startAt: Long) {
+        val handler = Handler(Looper.getMainLooper())
+        val task = object : Runnable {
+            override fun run() {
+                if (!isAdded) return
+                if (GpuRuntime.isInstalled(ctx)) {
+                    refreshInstallStatus()
+                    Toast.makeText(requireContext(), "GPU 驱动安装完成，可打开总开关", Toast.LENGTH_LONG).show()
+                    return
+                }
+                if (android.os.SystemClock.elapsedRealtime() - startAt > 10 * 60 * 1000L) {
+                    refreshInstallStatus() // 恢复按钮可点，便于失败后重试
+                    Toast.makeText(requireContext(), "未检测到安装完成，请看终端输出", Toast.LENGTH_LONG).show()
+                    return
+                }
+                handler.postDelayed(this, 3000)
+            }
+        }
+        handler.postDelayed(task, 3000)
     }
 
     /** 已安装按钮文案：有版本就带上，拿不到版本时明确写「版本未知」。 */

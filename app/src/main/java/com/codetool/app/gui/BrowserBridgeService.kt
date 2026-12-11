@@ -195,7 +195,7 @@ class BrowserBridgeService : Service() {
             "--disable-gpu --no-sandbox " +
             "--remote-debugging-port=9222 --remote-allow-origins='*' " +
             "--user-data-dir=/root/.config/codetool-chrome-headless"
-        val cmd = DesktopApps.ENV_PREFIX + DesktopApps.launchLine(app) + " " + cdpArgs + " " + quoted
+        val cmd = DesktopApps.envPrefix(ctx) + DesktopApps.launchLine(app) + " " + cdpArgs + " " + quoted
         DesktopApps.runScript(ctx, "BrowserHeadless", cmd)
         respond(true, "已在后台无头浏览器打开：$url（CDP http://127.0.0.1:9222，无需 GUI）")
     }

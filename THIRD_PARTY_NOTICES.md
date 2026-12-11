@@ -18,6 +18,7 @@ CodeTool 本体以 **GNU General Public License v3.0** 发布，全文见根目�
 | **AndroidX / Material Components** | UI 基础库 | Apache-2.0 | https://cs.android.com/androidx · https://github.com/material-components/material-components-android |
 | **Kotlin / kotlinx.coroutines** | 语言与协程 | Apache-2.0 | https://github.com/JetBrains/kotlin · https://github.com/Kotlin/kotlinx.coroutines |
 | **XZ for Java** | XZ 解压（`org.tukaani:xz:1.10`） | Public Domain | https://tukaani.org/xz/java.html |
+| **Mesa Turnip（Husk 发行快照）** | `app/src/main/assets/gpu/adreno/libvulkan_freedreno_husk_turnip.bin`（gzip 内容，运行时解压为 `libvulkan_freedreno_husk.so`）：容器内 Adreno/KGSL Vulkan 驱动 | Mesa MIT；Husk 打包部分 Apache-2.0 | https://gitlab.freedesktop.org/mesa/mesa · https://github.com/xishanp/Husk · 见 `assets/gpu/adreno/LICENSE-Mesa.txt`、`PROVENANCE.md` |
 
 ## 仅构建期使用（不随 APK 分发）
 

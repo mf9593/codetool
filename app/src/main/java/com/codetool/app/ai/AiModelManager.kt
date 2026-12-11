@@ -48,7 +48,8 @@ object AiModelManager {
     /**
      * 预置服务商。Base URL 是「建议值」，选中后填进输入框仍可编辑；地址以服务商
      * 实际文档为准，填完用「测试连接」验证（国内网络 / 私有部署地址都可能不同）。
-     * 统一走 OpenAI 兼容协议：GET /models + POST /chat/completions。
+     * 绝大多数走 OpenAI 兼容协议：GET /models + POST /chat/completions；
+     * Anthropic 走原生 Messages API：x-api-key + POST /messages。
      */
     val BUILTIN_PROVIDERS: List<Provider> = listOf(
         // 小米 MiMo 与商汤 SenseNova 是两家不同服务商，各自独立地址，不能合并。
@@ -121,8 +122,9 @@ object AiModelManager {
     }
 
     /** 新增自定义服务商；成功 true，id 重复 / 必填为空 / 与预置冲突返回 false。 */
-    fun addCustomProvider(ctx: Context, p: Provider): Boolean {
-        if (p.id.isBlank() || p.baseUrl.isBlank()) return false
+    fun addCustomProvider(ctx: Context, provider: Provider): Boolean {
+        if (provider.id.isBlank() || provider.baseUrl.isBlank()) return false
+        val p = provider.copy(baseUrl = normalizeBaseUrl(provider.baseUrl))
         val list = listCustomProviders(ctx)
         if (BUILTIN_PROVIDERS.any { it.id == p.id } || list.any { it.id == p.id }) return false
         list.add(p.copy(builtin = false))
@@ -300,9 +302,10 @@ object AiModelManager {
     }
 
     fun upsertModel(ctx: Context, model: Model) {
+        val m = model.copy(baseUrl = normalizeBaseUrl(model.baseUrl))
         val list = listModels(ctx)
-        val idx = list.indexOfFirst { it.name == model.name && it.target == model.target }
-        if (idx >= 0) list[idx] = model else list.add(model)
+        val idx = list.indexOfFirst { it.name == m.name && it.target == m.target }
+        if (idx >= 0) list[idx] = m else list.add(m)
         saveModels(ctx, list)
     }
 
@@ -478,7 +481,8 @@ object AiModelManager {
     private fun effProvider(m: Model, all: List<Model> = listOf(m)): String =
         m.provider.ifEmpty {
             all.firstOrNull {
-                it.provider.isNotEmpty() && it.baseUrl.isNotEmpty() && it.baseUrl == m.baseUrl
+                it.provider.isNotEmpty() && it.baseUrl.isNotEmpty() &&
+                    normalizeBaseUrl(it.baseUrl) == normalizeBaseUrl(m.baseUrl)
             }?.provider
                 ?: m.name.substringBefore('/').takeIf { it.isNotEmpty() && m.name.contains('/') }
                 ?: m.modelId.substringBefore('/').takeIf { it.isNotEmpty() && m.modelId.contains('/') }
@@ -495,11 +499,22 @@ object AiModelManager {
         return out
     }
 
+    private const val PKG_OPENAI_COMPAT = "@opencode/ai/providers/openai-compatible"
+    private const val PKG_ANTHROPIC = "@opencode/ai/providers/anthropic"
+
+    /** 该 provider 在 opencode 里用哪个运行时包：Anthropic 原生 Messages 协议 / OpenAI 兼容协议。 */
+    private fun opencodePackageFor(prov: String, models: List<Model>): String =
+        if (prov.contains("anthropic", ignoreCase = true) || models.any { isAnthropic(it) }) {
+            PKG_ANTHROPIC
+        } else {
+            PKG_OPENAI_COMPAT
+        }
+
     /** 判断某 opencode providers.<id> 是否为 codetool 生成（清理旧残留时只动这些，不动内置/手工 provider）。
-     *  判据：package=@opencode/ai/providers/openai-compatible 且 env 首项以 _API_KEY 结尾（envVarFor 的形态）。 */
+     *  判据：package 是本类写过的运行时包（OpenAI 兼容或 Anthropic 原生），且 env 首项以 _API_KEY 结尾。 */
     private fun isCodetoolProvider(po: JSONObject): Boolean {
         val pkg = po.optString("package", "")
-        if (pkg != "@opencode/ai/providers/openai-compatible") return false
+        if (pkg != PKG_OPENAI_COMPAT && pkg != PKG_ANTHROPIC) return false
         val env = po.optJSONArray("env") ?: return false
         return env.length() > 0 && env.optString(0).endsWith("_API_KEY")
     }
@@ -535,7 +550,7 @@ object AiModelManager {
             val entry = obj.optJSONObject(prov) ?: JSONObject()
             entry.put("type", "api")
             entry.put("key", key)
-            val bu = models.firstOrNull { it.baseUrl.isNotEmpty() }?.baseUrl.orEmpty()
+            val bu = normalizeBaseUrl(models.firstOrNull { it.baseUrl.isNotEmpty() }?.baseUrl.orEmpty())
             if (bu.isNotEmpty()) entry.put("baseURL", bu)
             obj.put(prov, entry)
         }
@@ -570,7 +585,7 @@ object AiModelManager {
                 byProvider.forEach { (prov, models) ->
                     val p = providers.optJSONObject(prov) ?: JSONObject().also { providers.put(prov, it) }
                     val options = p.optJSONObject("options") ?: JSONObject().also { p.put("options", it) }
-                    val bu = models.firstOrNull { it.baseUrl.isNotEmpty() }?.baseUrl.orEmpty()
+                    val bu = normalizeBaseUrl(models.firstOrNull { it.baseUrl.isNotEmpty() }?.baseUrl.orEmpty())
                     if (bu.isNotEmpty()) options.put("baseURL", bu)
                     val modelsMap = p.optJSONObject("models") ?: JSONObject()
                     models.forEach { mm ->
@@ -613,7 +628,8 @@ object AiModelManager {
     /**
      * 写 opencode.json（opencode V2 格式，V1 的 provider/npm/options 已 deprecated）：
      * providers.<id> = { name, package, settings.{baseURL,apiKey}, models.<modelId> = { name, capabilities, limit } }
-     * - package：@opencode/ai/providers/openai-compatible（OpenAI 兼容协议），V1 叫 npm、已废弃。
+     * - package：@opencode/ai/providers/openai-compatible（OpenAI 兼容协议）或
+     *   @opencode/ai/providers/anthropic（Anthropic 原生协议），V1 叫 npm、已废弃。
      * - name：provider 显示名（BUILTIN_PROVIDERS.label，自定义兜底 id）。
      * - settings：baseURL + apiKey 都放这里（V1 放 options、顶层 env，均已废弃）。
      * - models.<modelId>：带 capabilities（tools/reasoning/temperature/input/output）+ limit（context/output），
@@ -675,15 +691,16 @@ object AiModelManager {
             byProvider.forEach { (prov, models) ->
                 val pObj = JSONObject()
                 pObj.put("name", providerById(ctx, prov)?.label ?: prov)
-                // package：opencode V2 靠它选运行时适配器（OpenAI 兼容协议）
-                pObj.put("package", "@opencode/ai/providers/openai-compatible")
+                // package：opencode V2 靠它选运行时适配器。Anthropic 必须用原生包，
+                // 否则会按 OpenAI 兼容协议发 Bearer + /chat/completions，官方 endpoint 直接 401/404。
+                pObj.put("package", opencodePackageFor(prov, models))
                 // env：声明该 provider 的 API Key 环境变量名。opencode 只有识别到「环境连接」
                 //（provider.env 声明 + 服务进程环境变量已设置）才把 provider 当已连接，
                 // 模型选择器才会按服务商分组；否则 connected()=false，所有模型平铺混在 free 里。
                 pObj.put("env", JSONArray().put(envVarFor(prov)))
                 // settings：baseURL + apiKey（同一 provider 取第一个非空）
                 val settings = JSONObject()
-                val bu = models.firstOrNull { it.baseUrl.isNotEmpty() }?.baseUrl.orEmpty()
+                val bu = normalizeBaseUrl(models.firstOrNull { it.baseUrl.isNotEmpty() }?.baseUrl.orEmpty())
                 if (bu.isNotEmpty()) settings.put("baseURL", bu)
                 val key = models.firstOrNull { it.apiKey.isNotEmpty() }?.apiKey.orEmpty()
                 if (key.isNotEmpty()) settings.put("apiKey", key)
@@ -901,14 +918,71 @@ object AiModelManager {
 
     // ---------------- 测试连接（规范：配置弹窗必须带） ----------------
 
+    /**
+     * 规范化 API 地址：
+     * - 去掉首尾空白和末尾 `/`；
+     * - 没有 scheme 时补 `http://`（局域网 Ollama/LM Studio 等常直接填 192.168.x.x:端口）；
+     * - 保留 https://；其它 scheme（ftp:// 等）原样返回，交给后续校验报错。
+     */
+    fun normalizeBaseUrl(raw: String): String {
+        var u = raw.trim()
+        if (u.isEmpty()) return ""
+        val lower = u.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            if (lower.contains("://")) return u
+            u = "http://$u"
+        }
+        // scheme 统一小写：否则用户填 HTTP://… 时后面的 startsWith("http://") 会误判为非法地址。
+        val schemeEnd = u.indexOf("://")
+        if (schemeEnd > 0) u = u.substring(0, schemeEnd).lowercase() + u.substring(schemeEnd)
+        u = u.trimEnd('/')
+        // 容忍用户把「完整端点」当 Base URL 填：/v1/models、/v1/chat/completions 等
+        // 统一去掉端点，避免程序再补 /models 变成 /v1/models/models 或 /v1/v1/...。
+        u = u.replace(
+            Regex("(?i)/(chat/completions|completions|responses|models)$"), ""
+        )
+        // 容忍重复的 /v1/v1 → /v1
+        while (u.contains("/v1/v1", ignoreCase = true)) {
+            u = u.replace(Regex("(?i)/v1/v1"), "/v1")
+        }
+        return u.trimEnd('/')
+    }
+
     private data class HttpResult(val code: Int, val body: String)
 
-    private fun http(urlStr: String, method: String, key: String, body: String?): HttpResult {
+    /**
+     * 是否走 Anthropic 原生协议（x-api-key + anthropic-version，聊天 /messages）。
+     * 不能只看 Base URL：自定义 Anthropic 兼容代理的 host 不是 anthropic.com，
+     * 所以 provider id 含 anthropic 也认。OpenRouter 等 OpenAI 兼容网关不受影响。
+     */
+    private fun isAnthropic(m: Model): Boolean {
+        // 从 CLI 导入的旧模型 provider 可能为空，退回用 name 前缀（anthropic/claude-...）判断。
+        val prov = m.provider.ifEmpty { m.name.substringBefore('/', "") }
+        if (prov.contains("anthropic", ignoreCase = true)) return true
+        val host = runCatching { URL(normalizeBaseUrl(m.baseUrl)).host.lowercase() }
+            .getOrNull().orEmpty()
+        return host == "api.anthropic.com" || host.endsWith(".anthropic.com")
+    }
+
+    private fun http(
+        urlStr: String,
+        method: String,
+        key: String,
+        body: String?,
+        anthropic: Boolean = false,
+    ): HttpResult {
         val c = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 8000
             readTimeout = 12000
-            setRequestProperty("Authorization", "Bearer $key")
+            if (anthropic) {
+                // Anthropic Messages API：Key 走 x-api-key，且必须带 anthropic-version；
+                // 不能发 OpenAI 的 Authorization: Bearer（会 401）。
+                if (key.isNotBlank()) setRequestProperty("x-api-key", key)
+                setRequestProperty("anthropic-version", "2023-06-01")
+            } else {
+                setRequestProperty("Authorization", "Bearer $key")
+            }
             setRequestProperty("Accept", "application/json")
             if (body != null) {
                 doOutput = true
@@ -981,17 +1055,23 @@ object AiModelManager {
      * 必须在 IO 线程调用。返回的 error 为空表示成功。
      */
     fun fetchModels(m: Model): FetchResult {
-        val base = m.baseUrl.trim().trimEnd('/')
+        val base = normalizeBaseUrl(m.baseUrl)
         if (base.isEmpty()) return FetchResult(emptyList(), "请先填写 API 地址（Base URL）")
         if (!base.startsWith("http://") && !base.startsWith("https://"))
             return FetchResult(emptyList(), "API 地址需以 http(s):// 开头")
-        val r = runCatching { http("$base/models", "GET", m.apiKey, null) }.getOrElse { e ->
-            return FetchResult(emptyList(), "网络错误：${e.message ?: "不可达 / 超时"}")
+        val anthropic = isAnthropic(m)
+        val modelsUrl = "$base/models"
+        val r = runCatching { http(modelsUrl, "GET", m.apiKey, null, anthropic) }.getOrElse { e ->
+            return FetchResult(emptyList(), "网络错误（请求 $modelsUrl）：${e.message ?: "不可达 / 超时"}")
         }
         if (r.code !in 200..299) {
             val why = when (r.code) {
-                401, 403 -> "API Key 无效或无权限"
-                404 -> "接口不存在，请核对 API 地址（是否需要 /v1）"
+                401, 403 -> if (anthropic)
+                    "API Key 无效/缺失：Anthropic 使用 x-api-key，请填写 Anthropic Console 的 Key"
+                else "API Key 无效/缺失：请在本弹窗的 API Key 输入框填写服务端密钥"
+                404 -> if (anthropic)
+                    "接口不存在（请求 $modelsUrl）：该 Anthropic 代理可能未实现 /models，请手工添加模型"
+                else "接口不存在（请求 $modelsUrl）；Base URL 只填到 /v1，不要包含 /models"
                 429 -> "请求被限流"
                 else -> shortBody(r.body)
             }
@@ -1091,12 +1171,14 @@ object AiModelManager {
      * 返回可直接展示给用户的中文结果。
      */
     fun testModel(m: Model): String {
-        val base = m.baseUrl.trim().trimEnd('/')
+        val base = normalizeBaseUrl(m.baseUrl)
         if (base.isEmpty()) return "✗ 请先填写 API 地址（Base URL）"
         if (!base.startsWith("http://") && !base.startsWith("https://"))
             return "✗ API 地址需以 http(s):// 开头"
 
-        val models = runCatching { http("$base/models", "GET", m.apiKey, null) }.getOrNull()
+        val anthropic = isAnthropic(m)
+        val modelsUrl = "$base/models"
+        val models = runCatching { http(modelsUrl, "GET", m.apiKey, null, anthropic) }.getOrNull()
         if (models != null && models.code in 200..299) {
             // 低危：按 id 精确匹配模型列表（兼容裸数组或 {"data":[...]} 包装），
             // 避免 body.contains 撞上其它字段（如 "object":"...model..."）误报「在列表中」。
@@ -1105,24 +1187,40 @@ object AiModelManager {
             else "✓ 连接成功 (HTTP ${models.code})，但列表未找到 ${m.modelId}（请核对模型 ID）"
         }
 
-        // 按所选协议构造最小请求：chat=/chat/completions(messages)，responses=/responses(input)
-        val isResponses = m.apiType == ApiType.RESPONSES
-        val endpoint = if (isResponses) "$base/responses" else "$base/chat/completions"
-        val proto = if (isResponses) "Responses API" else "Chat Completions API"
-        val payload = if (isResponses) {
-            JSONObject().put("model", m.modelId)
+        // 按协议构造最小请求：
+        // - Anthropic：POST /messages，body 必带 max_tokens，Key 走 x-api-key + anthropic-version
+        // - OpenAI Chat：POST /chat/completions(messages)
+        // - OpenAI Responses：POST /responses(input)
+        val isResponses = !anthropic && m.apiType == ApiType.RESPONSES
+        val endpoint = when {
+            anthropic -> "$base/messages"
+            isResponses -> "$base/responses"
+            else -> "$base/chat/completions"
+        }
+        val proto = when {
+            anthropic -> "Anthropic Messages API"
+            isResponses -> "Responses API"
+            else -> "Chat Completions API"
+        }
+        val payload = when {
+            anthropic -> JSONObject().put("model", m.modelId)
+                .put("max_tokens", 1)
+                .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "hi")))
+                .toString()
+            isResponses -> JSONObject().put("model", m.modelId)
                 .put("input", "hi").put("max_output_tokens", 1).toString()
-        } else {
-            JSONObject().put("model", m.modelId)
+            else -> JSONObject().put("model", m.modelId)
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "hi")))
                 .put("max_tokens", 1).toString()
         }
-        val chat = runCatching { http(endpoint, "POST", m.apiKey, payload) }.getOrNull()
+        val chat = runCatching { http(endpoint, "POST", m.apiKey, payload, anthropic) }.getOrNull()
         return when {
-            chat == null -> "✗ 无法连接：网络不可达 / 超时 / 证书错误（GET /models → HTTP ${models?.code ?: "—"}）"
+            chat == null -> "✗ 无法连接：网络不可达 / 超时 / 证书错误（GET $modelsUrl → HTTP ${models?.code ?: "—"}）"
             chat.code in 200..299 -> "✓ $proto 可达 (HTTP ${chat.code})，模型 ${m.modelId} 可用"
-            chat.code == 401 || chat.code == 403 -> "✗ API Key 无效或无权限 (HTTP ${chat.code})"
-            chat.code == 404 -> "✗ 接口不存在 (HTTP 404)，请核对 API 地址 / 协议（$proto）与模型 ID"
+            chat.code == 401 || chat.code == 403 -> if (anthropic)
+                "✗ API Key 无效/缺失 (HTTP ${chat.code})：Anthropic 使用 x-api-key，请填 Anthropic Console 的 Key"
+            else "✗ API Key 无效/缺失 (HTTP ${chat.code})：请填写服务端密钥"
+            chat.code == 404 -> "✗ 接口不存在 (HTTP 404，POST $endpoint)，请核对 API 地址 / 协议（$proto）与模型 ID"
             chat.code == 429 -> "✗ 请求被限流 (HTTP 429)，Key 可能有效但额度不足"
             else -> "✗ HTTP ${chat.code}（$proto）：${shortBody(chat.body)}"
         }

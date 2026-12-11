@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +38,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.ViewCompat
 import com.codetool.app.CodeToolApp
 import com.codetool.app.R
+import com.google.android.material.button.MaterialButton
 import com.codetool.app.util.FileLog
 import me.phie.tawc.compositor.NativeBridge
 import java.io.File
@@ -121,6 +124,15 @@ open class TawcCompositorActivity : Activity() {
     private lateinit var desktopGrid: LinearLayout
     private lateinit var desktopScroll: ScrollView
     private lateinit var desktopStatus: TextView
+
+    /** GPU 测试浮层（桌面「GPU 测试」打开）。 */
+    private var gpuTestPanel: FrameLayout? = null
+    private var gpuTestStatus: TextView? = null
+    private var gpuTestImage: ImageView? = null
+    private var gpuTestRetest: MaterialButton? = null
+    private var gpuTestBusy = false
+    private var gpuTestToken = 0
+    private var gpuTestLastPpm = 0L
     /** 从 rootfs .desktop 自动发现的已安装 Linux 程序（后台扫描后填充）。 */
     private var discoveredApps: List<DiscoveredApp> = emptyList()
     private var discovering = false
@@ -275,7 +287,8 @@ open class TawcCompositorActivity : Activity() {
         // FLAG_LAYOUT_NO_LIMITS：窗口铺满到屏幕物理边缘（含系统栏/刘海区域），
         // 键盘弹出时系统强加的导航胶囊只是浮在内容上层，绝不挤压/推动页面。
         // 配合透明导航栏（applyFullscreenState 里设）实现「小白条重叠在画面上」。
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 不额外持有 FLAG_KEEP_SCREEN_ON：完全跟随系统「屏幕超时」自动熄屏。
+        // 终端/脚本靠前台服务和部分唤醒锁继续跑；需要长时间亮屏请在系统设置里调长超时。
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         // FLAG_LAYOUT_IN_SCREEN：窗口固定铺满全屏坐标系，IME 弹出时系统不再把
         // 窗口缩小到「键盘上方的可见区」（部分 ROM 会无视 ADJUST_NOTHING 强缩窗口，
@@ -306,6 +319,7 @@ open class TawcCompositorActivity : Activity() {
         startCompositorIfNeeded()
         // 默认停靠右侧：侧栏与窗口并排，窗口拿到剩下的最大空间。
         setRailMode(RailMode.DOCKED)
+        initGpuTestPanel()
 
         // 旧模型残留：若被带 window_id 启动，登记为一个标签。
         intent?.getStringExtra(EXTRA_WINDOW_ID)?.let { onWindowSpawned(it) }
@@ -1089,8 +1103,9 @@ open class TawcCompositorActivity : Activity() {
     }
 
     private fun desktopCell(app: DesktopApp, width: Int): View {
-        // 终端也是容器内 GUI 程序（foot），必须真实安装后才能启动，和其它图标同一套判定
-        val installed = DesktopApps.isInstalled(this, app)
+        // 终端也是容器内 GUI 程序（foot），必须真实安装后才能启动，和其它图标同一套判定。
+        // GPU 测试是应用内浮层，不依赖 rootfs 二进制，始终可用。
+        val installed = app.id == "gpu-test" || DesktopApps.isInstalled(this, app)
         val busy = app.id in installing
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1222,13 +1237,17 @@ open class TawcCompositorActivity : Activity() {
         DesktopApps.runScript(
             this,
             "GuiLaunch",
-            DesktopApps.ENV_PREFIX + cmd
+            DesktopApps.envPrefix(this) + DesktopApps.gpuWrap(this, cmd)
         )
         FileLog.i(this, TAG, "discover launch ${d.name}: $cmd")
     }
 
 
     private fun onDesktopAppClick(app: DesktopApp) {
+        if (app.id == "gpu-test") {
+            runGpuTest()
+            return
+        }
         if (app.id in installing) {
             toast("${app.name} 正在安装，请稍候…")
             return
@@ -1285,15 +1304,15 @@ open class TawcCompositorActivity : Activity() {
         // sudo -u 弹 zenity/复制桌面文件），启动前拉起总线 + 装 sudo/bwrap/
         // ssinstall 透传 shim；其它应用不需要，跳过以免拖慢启动。
         val prefix = if (app.id == "spark-store") {
-            DesktopApps.ENV_PREFIX + DesktopApps.SUDO_SETUP + DesktopApps.BWRAP_SETUP +
+            DesktopApps.envPrefix(this) + DesktopApps.SUDO_SETUP + DesktopApps.BWRAP_SETUP +
                 DesktopApps.DBUS_SETUP
         } else {
-            DesktopApps.ENV_PREFIX
+            DesktopApps.envPrefix(this)
         }
         DesktopApps.runScript(
             this,
             "GuiLaunch",
-            prefix + DesktopApps.launchLine(app)
+            prefix + DesktopApps.gpuWrap(this, DesktopApps.launchLine(app))
         )
         FileLog.i(this, TAG, "launch ${app.name}: ${DesktopApps.launchLine(app)}")
     }
@@ -1308,7 +1327,8 @@ open class TawcCompositorActivity : Activity() {
     private fun launchChromeDebug(app: DesktopApp) {
         showDesktop(false)
         toast("启动 ${app.name}…")
-        val script = DesktopApps.ENV_PREFIX + DesktopApps.launchLine(app)
+        val script = DesktopApps.envPrefix(this) +
+            DesktopApps.gpuWrap(this, DesktopApps.launchLine(app))
         DesktopApps.runScript(this, "GuiLaunch", script)
         FileLog.i(this, TAG, "launch ${app.name}: ${DesktopApps.launchLine(app)}")
         Thread {
@@ -1349,7 +1369,8 @@ open class TawcCompositorActivity : Activity() {
         // 前台可见实例不开 CDP（eval/截图走后台无头实例），所以这里也不加 --remote-debugging-port，
         // 避免和无头实例抢 9222。ENV_PREFIX 已导出 WAYLAND_DISPLAY，Chrome args 已含
         // --no-sandbox --ozone-platform=wayland（root 必须 --no-sandbox）。
-        val cmd = DesktopApps.ENV_PREFIX + DesktopApps.launchLine(app) + " " + quoted
+        val cmd = DesktopApps.envPrefix(this) +
+            DesktopApps.gpuWrap(this, DesktopApps.launchLine(app) + " " + quoted)
         DesktopApps.runScript(this, "GuiLaunch", cmd)
         FileLog.i(this, TAG, "browser open (gui window): $url")
         return true
@@ -2587,6 +2608,10 @@ open class TawcCompositorActivity : Activity() {
     }
 
     override fun onBackPressed() {
+        if (gpuTestPanel?.visibility == View.VISIBLE) {
+            closeGpuTestPanel()
+            return
+        }
         if (shortcutVisible) {
             toggleShortcutBar()
             return
@@ -2787,6 +2812,273 @@ open class TawcCompositorActivity : Activity() {
             Log.w(TAG, "setenv $name failed: ${e.message}")
         }
     }
+
+    // ------------------------------------------------------------------
+    // GPU 测试浮层
+    // ------------------------------------------------------------------
+
+    /** 构建覆盖在合成器最上层的 GPU 测试窗口（默认隐藏）。 */
+    private fun initGpuTestPanel() {
+        val panel = FrameLayout(this).apply {
+            setBackgroundColor(0xB3000000.toInt())
+            isClickable = true
+            visibility = View.GONE
+        }
+        // 固定为屏幕高度的 74%：标题和底部按钮始终可见，中间内容超出时滚动。
+        val cardH = (resources.displayMetrics.heightPixels * 0.74f).toInt()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(14), dp(18), dp(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(18).toFloat()
+                setColor(cSurface)
+                setStroke(dp(1), cOutlineVariant)
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = "GPU 测试"
+            textSize = 18f
+            setTextColor(cOnSurface)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        gpuTestStatus = TextView(this).apply {
+            text = "约 60 秒实时动画\n绿色 = GPU / 橙色 = 软件渲染\n点「重新测试」开始"
+            textSize = 13f
+            setTextColor(cOnSurfaceVariant)
+            setPadding(0, dp(6), 0, dp(8))
+        }
+        gpuTestImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(gpuTestStatus)
+            addView(gpuTestImage, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(260)
+            ))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        card.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(10), 0, 0)
+        }
+        gpuTestRetest = MaterialButton(this).apply {
+            text = "重测"
+            textSize = 12f
+            isAllCaps = false
+            setOnClickListener { runGpuTest() }
+        }
+        val close = MaterialButton(
+            this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = "关闭"
+            textSize = 12f
+            isAllCaps = false
+            setOnClickListener { closeGpuTestPanel() }
+        }
+        row.addView(gpuTestRetest, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+        ).apply { marginEnd = dp(12) })
+        row.addView(close, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
+        ))
+        card.addView(row)
+        panel.addView(card, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            cardH,
+            Gravity.CENTER
+        ).apply {
+            marginStart = dp(12)
+            marginEnd = dp(12)
+        })
+        gpuTestPanel = panel
+        // 挂在窗口区而不是 root：右侧栏保持可见，测试窗口只占窗口区，二者共存。
+        contentHost.addView(panel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+    }
+
+    /**
+     * 运行 GPU 测试：容器内实时渲染约 60 秒动画，每 0.1 秒写一帧预览 PPM；
+     * App 轮询预览帧显示动画，结束后显示引擎/Renderer/FPS/结果。
+     */
+    private fun runGpuTest() {
+        if (gpuTestBusy) {
+            toast("GPU 测试正在运行，可先关闭再重测")
+            return
+        }
+        gpuTestBusy = true
+        val token = ++gpuTestToken
+        gpuTestRetest?.isEnabled = false
+        gpuTestPanel?.visibility = View.VISIBLE
+        gpuTestPanel?.bringToFront()
+        gpuTestImage?.setImageDrawable(null)
+        gpuTestLastPpm = 0L
+        gpuTestStatus?.setTextColor(cOnSurfaceVariant)
+        gpuTestStatus?.text = "准备驱动…"
+        val share = File(dataDir, "share/logs").apply { mkdirs() }
+        listOf("gpu-test.stop", "gpu-test.done", "gpu-test.log", "gpu-test.ppm").forEach {
+            File(share, it).delete()
+        }
+        Thread {
+            val staged = com.codetool.app.gpu.GpuRuntime.stageDriver(applicationContext)
+            runOnUiThread {
+                if (token != gpuTestToken || isFinishing || isDestroyed) return@runOnUiThread
+                if (!staged) {
+                    gpuTestStatus?.setTextColor(0xFFE57373.toInt())
+                    gpuTestStatus?.text = "驱动文件复制失败，详情见日志页"
+                    gpuTestBusy = false
+                    gpuTestRetest?.isEnabled = true
+                    return@runOnUiThread
+                }
+                gpuTestStatus?.text = "运行中…（准备 GPU 动画）"
+                // 跑 App 暂存的最新脚本（/usr/share/tawc/gpu/gpu-test.sh），避免 rootfs 旧脚本/旧二进制。
+                DesktopApps.runScript(this, "GpuTest", "/bin/bash /usr/share/tawc/gpu/gpu-test.sh")
+                pollGpuTest(share, System.currentTimeMillis(), token)
+            }
+        }.start()
+    }
+
+    private fun pollGpuTest(share: File, startAt: Long, token: Int) {
+        root.postDelayed({
+            if (token != gpuTestToken || isFinishing || isDestroyed) return@postDelayed
+            val log = runCatching { File(share, "gpu-test.log").readText() }.getOrDefault("")
+            val kv = parseGpuKv(log)
+            val engine = kv["ENGINE"] ?: "准备中…"
+            val renderer = kv["RENDERER"].orEmpty()
+            val ppm = File(share, "gpu-test.ppm")
+            if (ppm.isFile && ppm.lastModified() != gpuTestLastPpm) {
+                gpuTestLastPpm = ppm.lastModified()
+                loadPpm(ppm)?.let { gpuTestImage?.setImageBitmap(it) }
+            }
+            if (File(share, "gpu-test.done").isFile) {
+                showGpuTestResult(share, kv)
+                return@postDelayed
+            }
+            if (System.currentTimeMillis() - startAt > 150_000L) {
+                writeGpuStop(share)
+                gpuTestStatus?.setTextColor(0xFFE57373.toInt())
+                gpuTestStatus?.text = "超时：150 秒内没有完成。\n请确认容器已解压且可运行，详情见日志页。"
+                gpuTestBusy = false
+                gpuTestRetest?.isEnabled = true
+                return@postDelayed
+            }
+            val elapsed = ((System.currentTimeMillis() - startAt) / 1000L).coerceAtMost(60L)
+            val color = if (engine.contains("GPU")) 0xFF4CAF50.toInt() else 0xFFFF9800.toInt()
+            gpuTestStatus?.setTextColor(if (engine == "准备中…") cOnSurfaceVariant else color)
+            gpuTestStatus?.text = buildString {
+                append("引擎：").append(engine).append('\n')
+                if (renderer.isNotEmpty()) append("Renderer：").append(renderer).append('\n')
+                append("运行中… ").append(elapsed).append("s / 60s · 目标 60 FPS")
+            }
+            pollGpuTest(share, startAt, token)
+        }, 100)
+    }
+
+    private fun showGpuTestResult(share: File, kv0: Map<String, String>) {
+        val kv = if (kv0.isEmpty()) {
+            parseGpuKv(runCatching { File(share, "gpu-test.log").readText() }.getOrDefault(""))
+        } else kv0
+        val log = runCatching { File(share, "gpu-test.log").readText() }.getOrDefault("")
+        val engine = kv["ENGINE"] ?: "未知"
+        val renderer = kv["RENDERER"].orEmpty()
+        val fps = kv["FPS"] ?: "-"
+        val frames = kv["FRAMES"] ?: "-"
+        val secs = kv["SECONDS"] ?: "-"
+        val stopped = kv["STOPPED"] == "1"
+        val pass = kv["PASS"] == "1" && (kv["EXIT"] ?: "0") == "0"
+        val gpu = engine.contains("GPU")
+        val color = when {
+            stopped -> 0xFFFF9800.toInt()
+            !pass -> 0xFFE57373.toInt()
+            gpu -> 0xFF4CAF50.toInt()
+            else -> 0xFFFF9800.toInt()
+        }
+        gpuTestStatus?.setTextColor(color)
+        gpuTestStatus?.text = buildString {
+            append("引擎：").append(engine).append('\n')
+            if (renderer.isNotEmpty()) append("Renderer：").append(renderer).append('\n')
+            append("运行：").append(secs).append("s · ").append(frames).append(" 帧")
+                .append(" · 平均 FPS ").append(fps).append("（目标 60）").append('\n')
+            append("结果：").append(if (stopped) "已停止（未跑满）" else if (pass) "PASS" else "FAIL")
+            if (!pass && !stopped && log.isNotEmpty()) append("\n\n").append(log.take(500))
+        }
+        val ppm = File(share, "gpu-test.ppm")
+        if (ppm.isFile) loadPpm(ppm)?.let { gpuTestImage?.setImageBitmap(it) }
+        gpuTestBusy = false
+        gpuTestRetest?.isEnabled = true
+    }
+
+    /** 关闭测试窗口：正在跑就写 stop 文件，让容器里的渲染尽快退出。 */
+    private fun closeGpuTestPanel() {
+        if (gpuTestBusy) writeGpuStop(File(dataDir, "share/logs"))
+        gpuTestToken++
+        gpuTestBusy = false
+        gpuTestRetest?.isEnabled = true
+        gpuTestPanel?.visibility = View.GONE
+    }
+
+    private fun writeGpuStop(share: File) {
+        runCatching {
+            share.mkdirs()
+            File(share, "gpu-test.stop").writeText("1")
+        }
+    }
+
+    private fun parseGpuKv(text: String): Map<String, String> {
+        val m = HashMap<String, String>()
+        text.lineSequence().forEach { line ->
+            val i = line.indexOf('=')
+            if (i > 0) m[line.substring(0, i).trim()] = line.substring(i + 1).trim()
+        }
+        return m
+    }
+
+    /** 解析 P6 PPM（gputest 输出）为 Bitmap。 */
+    private fun loadPpm(f: File): Bitmap? = runCatching {
+        if (!f.isFile) return null
+        val bytes = f.readBytes()
+        var p = 0
+        fun next(): String {
+            while (p < bytes.size) {
+                val c = bytes[p].toInt() and 0xFF
+                if (c == '#'.code) {
+                    while (p < bytes.size && (bytes[p].toInt() and 0xFF) != '\n'.code) p++
+                    continue
+                }
+                if (c <= 32) { p++; continue }
+                break
+            }
+            val s = p
+            while (p < bytes.size && (bytes[p].toInt() and 0xFF) > 32) p++
+            return String(bytes, s, p - s)
+        }
+        require(next() == "P6")
+        val w = next().toInt()
+        val h = next().toInt()
+        require(next().toInt() == 255)
+        if (p < bytes.size) p++ // 头部与像素数据之间的单个空白
+        val need = w * h * 3
+        if (w <= 0 || h <= 0 || bytes.size - p < need) return null
+        val px = IntArray(w * h)
+        var q = p
+        for (i in px.indices) {
+            px[i] = (0xFF shl 24) or
+                ((bytes[q].toInt() and 0xFF) shl 16) or
+                ((bytes[q + 1].toInt() and 0xFF) shl 8) or
+                (bytes[q + 2].toInt() and 0xFF)
+            q += 3
+        }
+        Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }.getOrNull()
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
