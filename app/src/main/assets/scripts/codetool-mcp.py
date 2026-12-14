@@ -12,8 +12,13 @@ pip install SDK，所以只用 Python 标准库实现；CDP 是标准协议，
 WebSocket 客户端仅实现 CDP 需要的单帧文本收发（非通用 WS 库）。
 
 底层通道：
-  /usr/share/tawc/browser/  →  Android 侧 BrowserBridge（拉起内置 Chrome）
+  /usr/share/tawc/browser/   →  Android 侧 BrowserBridge（拉起内置 Chrome）
   http://127.0.0.1:9222      →  Chrome DevTools Protocol（调试）
+  /usr/share/tawc/shizuku/   →  Android 侧 ShizukuBridge（以 shell uid 2000 执行
+                              命令 / screencap 截屏 / uiautomator dump 取控件树）
+
+依赖声明：browser_* 需要已安装 Chrome（工具 → 包管理）；
+          shizuku_* 需要 Shizuku 已授权，未授权时先调 shizuku_status 并提示用户授权。
 """
 import base64
 import datetime
@@ -32,6 +37,19 @@ import uuid
 
 BRIDGE = os.environ.get("CODETOOL_BROWSER_BRIDGE", "/usr/share/tawc/browser")
 SHIZUKU_BRIDGE = "/usr/share/tawc/shizuku"
+
+# MCP initialize 返回给客户端/模型的服务说明：声明两类能力的依赖与前置检查
+INSTRUCTIONS = (
+    "codetool-browser 提供两类能力：\n"
+    "1) browser_*：操作 app 内置 Chrome（无头 9222 / 可见「Chrome 调试」9223），不需要 Shizuku。"
+    "未装 Chrome 时先提示用户到「工具 → 包管理」安装。\n"
+    "2) shizuku_*：通过 Shizuku 桥以 shell（adb，uid 2000）身份执行 Android 命令、"
+    "screencap 截屏、uiautomator dump 导出控件树，不需要 root / 无线调试。"
+    "首次使用前先调 shizuku_status；未授权时提示用户到 app 首页点「Shizuku」行授权，"
+    "不要改用 adb / 无线调试。\n"
+    "截图与控件树都落盘到共享目录并返回容器内可读路径；判断界面优先读控件树，"
+    "控件树不足以判断（白屏 / 渲染异常）时才截图。"
+)
 CDP_HEADLESS = "http://127.0.0.1:9222"
 # 可见的「Chrome 调试」实例：专用 profile + 9223。不要和默认 profile 的 Chrome
 # 混用——Chrome 136+ 要求非默认 user-data-dir 才允许远程调试。
@@ -1129,7 +1147,8 @@ def main():
             result = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "codetool-browser", "version": "1.0.0"},
+                "serverInfo": {"name": "codetool-browser", "version": "1.0.1"},
+                "instructions": INSTRUCTIONS,
             }
         elif method == "tools/list":
             result = {"tools": TOOLS}

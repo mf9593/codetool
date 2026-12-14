@@ -19,6 +19,15 @@ import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 
 CLI = os.environ.get("CODETOOL_SHIZUKU_CLI", "/usr/local/bin/codetool-shizuku")
+
+# MCP initialize 返回给客户端/模型的服务说明：声明本服务的执行身份与前置条件
+INSTRUCTIONS = (
+    "codetool-android 提供结构化 Android UI 自动化。全部 android_* 工具都通过 Shizuku 桥"
+    "以 shell（adb，uid 2000）身份执行，不需要 root，也不需要无线调试。"
+    "开始任何 UI 操作前先调用 android_status 确认桥与授权；未授权时提示用户到 app 首页"
+    "点「Shizuku」那一行申请授权，不要改用 adb / 无线调试。"
+    "需要 dumpsys / logcat / pm / am 等任意命令时用 codetool-browser 的 shizuku_exec。"
+)
 UI_PATH = os.environ.get("CODETOOL_UI_PATH", "/tmp/codetool-ui.xml")
 SHOT_PATH = os.environ.get("CODETOOL_SHOT_PATH", "/tmp/codetool-screen.png")
 MAX_TEXT = 60000
@@ -512,6 +521,12 @@ TOOLS = [
     },
 ]
 
+# 所有 android_* 工具都经 Shizuku 桥以 shell（adb，uid 2000）身份执行。
+# 在描述里显式声明，避免模型误以为可以用 adb / 无线调试 / root 替代。
+for _t in TOOLS:
+    if "Shizuku" not in _t["description"]:
+        _t["description"] += "（经 Shizuku 以 shell 身份执行）"
+
 
 def call_tool(name, a):
     try:
@@ -569,7 +584,8 @@ def main():
             result = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "codetool-android", "version": "1.0.0"},
+                "serverInfo": {"name": "codetool-android", "version": "1.0.1"},
+                "instructions": INSTRUCTIONS,
             }
         elif method == "tools/list":
             result = {"tools": TOOLS}

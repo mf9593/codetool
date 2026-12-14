@@ -56,7 +56,7 @@ object McpManager {
             command = listOf("/usr/bin/python3", "/usr/local/bin/codetool-mcp"),
             enabled = true,
             builtin = true,
-            description = "用 app 内置 Chrome 渲染网页，可打开 URL、执行 JS、查 DOM 和截图，不依赖外部浏览器。",
+            description = "用 app 内置 Chrome 渲染网页（打开 URL / 执行 JS / 查 DOM / 截图），并附带 Shizuku 调试工具（shell 身份执行命令、截屏、导出控件树）；浏览器需先装好，Shizuku 需先授权。",
         ),
         Server(
             name = ANDROID_NAME,
@@ -70,6 +70,17 @@ object McpManager {
     )
 
     private val BUILTIN_NAMES = BUILTINS.map { it.name }.toSet()
+
+    /**
+     * 内置服务描述的历史文案：老安装的配置里存的是旧文案，
+     * ensureBuiltin 只判断命令/类型变化，会一直显示过期说明。
+     * 命中这里（即仍是内置旧文案）才覆盖；用户自定义的描述不动。
+     */
+    private val LEGACY_DESCRIPTIONS = mapOf(
+        BROWSER_NAME to setOf(
+            "用 app 内置 Chrome 渲染网页，可打开 URL、执行 JS、查 DOM 和截图，不依赖外部浏览器。",
+        ),
+    )
 
     private fun root(ctx: Context) = RootfsManager.get(ctx.applicationContext).containerRoot
 
@@ -284,7 +295,10 @@ object McpManager {
             // 已存在但命令/类型变了也要更新。enabled 交给 upsert 逐文件保留各自状态，
             // 这里用默认 b.enabled（内置默认启用），不用合并列表的 existing.enabled（会跨 CLI 污染）。
             val missingInSome = targets.any { (_, f) -> b.name !in readMcpNames(f) }
-            val changed = existing != null && (existing.command != b.command || existing.type != b.type)
+            val staleDesc = existing != null &&
+                LEGACY_DESCRIPTIONS[b.name]?.contains(existing.description) == true
+            val changed = existing != null &&
+                (existing.command != b.command || existing.type != b.type || staleDesc)
             if (!missingInSome && !changed) continue
             val toAdd = b
             if (upsert(ctx, toAdd) == null) n++
