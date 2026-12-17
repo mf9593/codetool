@@ -130,8 +130,11 @@ object DesktopApps {
             name = "Google",
             cmd = "google-chrome",
             iconRes = R.drawable.ic_browser_chrome,
-            args = "--ozone-platform=wayland --disable-gpu --disable-gpu-compositing " +
-                "--enable-unsafe-swiftshader --no-sandbox --disable-dev-shm-usage",
+            // 不加 --disable-gpu/--disable-gpu-compositing：那会关掉 WebGL，Flutter(CanvasKit)
+            // 画布渲染不出来。统一用 ANGLE+SwiftShader 软件 WebGL（与无头实例一致）。
+            args = "--ozone-platform=wayland --enable-unsafe-swiftshader " +
+                "--use-angle=swiftshader --ignore-gpu-blocklist " +
+                "--no-sandbox --disable-dev-shm-usage",
             install = BROWSER_INSTALL,
         ),
         DesktopApp(
@@ -142,12 +145,15 @@ object DesktopApps {
             name = "Chrome 调试",
             cmd = "google-chrome",
             iconRes = R.drawable.ic_browser_chrome,
-            args = "--ozone-platform=wayland --disable-gpu --disable-gpu-compositing " +
-                "--enable-unsafe-swiftshader --no-sandbox --disable-dev-shm-usage " +
+            // 与无头/桌面 Chrome 统一：用 SwiftShader 软件 WebGL，不加 --disable-gpu，
+            // 否则 Flutter(CanvasKit) 等 WebGL 页面在「Chrome 调试」里也画不出来。
+            args = "--ozone-platform=wayland --enable-unsafe-swiftshader " +
+                "--use-angle=swiftshader --ignore-gpu-blocklist " +
+                "--no-sandbox --disable-dev-shm-usage " +
                 "--user-data-dir=/root/.config/codetool-chrome-gui " +
                 "--remote-debugging-port=9223 --no-first-run --no-default-browser-check",
             install = BROWSER_INSTALL,
-            note = "模型可操作",
+            note = "用户可见时可操作",
         ),
         DesktopApp(
             id = "firefox",

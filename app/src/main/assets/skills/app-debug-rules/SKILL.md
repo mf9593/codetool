@@ -4,7 +4,7 @@ description: "规范 APP 调试行为的操作守则。当需要对移动端/桌
 metadata:
   slug: "app-debug-rules"
   displayName: "APP 调试规范"
-  version: "1.2.0"
+  version: "1.2.1"
   summary: "约束调试 APP 时的行为边界：不越权、不干扰、可回溯、用系统级手段而非截图验证 UI；构建后清理进程省电，上下文崩溃循环时断开会话省流量"
 ---
 
@@ -93,7 +93,8 @@ adb logcat -s <tag>
 - **资源受限环境编译**：Gradle / Kotlin daemon 可能因 GC 崩溃（报 `daemon has terminated unexpectedly ... GC`），加 `-XX:+UseSerialGC` 并用 `--no-daemon` 重试。
 - **production build 无注入权限**：release/production 包没有 `INJECT_EVENTS`，`input tap/swipe` 会被拒——交互验证只能靠用户实机，不要反复重试注入或误判为 bug。
 - **装机优先 `-r` 覆盖安装**：`adb install -r` 保留数据；需要清数据时先说明影响再操作。
-- 编译 variant / flavor 名不确定时，先 `gradlew :app:tasks --all` 查实际 task，不要凭猜测拼任务名。
+- **gradlew 无执行位（FUSE）**：项目在 `/storage/emulated/0`（FUSE 挂载）时 `chmod +x gradlew` 不生效——**不要依赖执行位，直接 `sh gradlew ...`**（`bash gradlew ...` 同理）。`flutter build` 需要可执行位时把工程拷到 `/tmp`（ext4）再 `chmod +x`。
+- 编译 variant / flavor 名不确定时，先 `sh gradlew :app:tasks --all` 查实际 task，不要凭猜测拼任务名。
 
 ---
 
@@ -102,8 +103,8 @@ adb logcat -s <tag>
 ### R005 构建结束必须清理构建进程（省电）
 - **触发场景**：执行 `assembleDebug` / `assembleRelease` / `bundle` / `lint` / native 构建之后；构建失败、超时、被中断后同样适用。
 - **必须**：
-  - 优先用 `--no-daemon`；构建结束执行一次 `./gradlew --stop`（项目有 wrapper 时）。
-  - **注意**：实测 `./gradlew --stop` 可能报「No Gradle daemons」但仍有 `GradleDaemon` / `KotlinCompileDaemon` 在空转；必须以 `jps -l` / `ps` 为准。
+  - 优先用 `--no-daemon`；构建结束执行一次 `sh gradlew --stop`（项目有 wrapper 时；FUSE 上无执行位，别用 `./gradlew`）。
+  - **注意**：实测 `sh gradlew --stop` 可能报「No Gradle daemons」但仍有 `GradleDaemon` / `KotlinCompileDaemon` 在空转；必须以 `jps -l` / `ps` 为准。
   - 检查是否还有本项目的残留进程：`jps -l`、`ps -ef | grep -E 'GradleDaemon|KotlinCompileDaemon|aapt2|java.*gradle'`；确认命令行或 cwd 指向当前工程后再处理。
   - 构建失败/超时/被中断后也要清理；`aapt2`、`adb` 长驻进程、构建子进程同样不能空转。
 - **禁止**：

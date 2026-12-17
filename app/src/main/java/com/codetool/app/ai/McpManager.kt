@@ -42,6 +42,7 @@ object McpManager {
 
     const val BROWSER_NAME = "codetool-browser"
     const val ANDROID_NAME = "codetool-android"
+    const val SYS_NAME = "codetool-sys"
 
     /** 已下线的日志 MCP：只用于清理旧配置，避免 CLI 启动时找不到脚本。 */
     private const val LEGACY_LOGS_NAME = "codetool-logs"
@@ -65,7 +66,16 @@ object McpManager {
             command = listOf("/usr/bin/python3", "/usr/local/bin/codetool-android-mcp"),
             enabled = true,
             builtin = true,
-            description = "通过 Shizuku 做结构化 Android UI 自动化：启动应用、导出控件树、按文字点击、输入、通知与截图。",
+            description = "通过 Shizuku 做结构化 Android 调试与 UI 自动化：跑 shell 命令（dumpsys/pm/am/settings）、按包名读 logcat、导出结构化控件树、按文字点击、输入、通知与截屏；不截图、不拉前台也能排查，免无线调试。",
+        ),
+        Server(
+            name = SYS_NAME,
+            type = "local",
+            // 与浏览器 server 分开：用户没装 Chrome / 关掉浏览器 server 时，清理与通知仍可用
+            command = listOf("/usr/bin/python3", "/usr/local/bin/codetool-sys-mcp"),
+            enabled = true,
+            builtin = true,
+            description = "容器内维护：查看/清理构建残留的 Java 守护进程、无头 Chrome、临时静态站（监听 3000 的后端始终保留）；任务收尾时推送手机通知。不依赖浏览器。",
         ),
     )
 
@@ -79,6 +89,10 @@ object McpManager {
     private val LEGACY_DESCRIPTIONS = mapOf(
         BROWSER_NAME to setOf(
             "用 app 内置 Chrome 渲染网页，可打开 URL、执行 JS、查 DOM 和截图，不依赖外部浏览器。",
+        ),
+        ANDROID_NAME to setOf(
+            "通过 Shizuku 做结构化 Android UI 自动化：启动应用、导出控件树、按文字点击、输入、通知与截图。",
+            "通过 Shizuku 做结构化 Android UI 自动化：启动应用、导出控件树、按文字点击、输入、通知与截图（经 Shizuku 以 shell 身份执行）",
         ),
     )
 

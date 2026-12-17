@@ -19,10 +19,15 @@ WebSocket 客户端仅实现 CDP 需要的单帧文本收发（非通用 WS 库�
 
 依赖声明：browser_* 需要已安装 Chrome（工具 → 包管理）；
           shizuku_* 需要 Shizuku 已授权，未授权时先调 shizuku_status 并提示用户授权。
+调试 App 时 Shizuku 能间接帮上忙：借 shell 权限跑 screencap / uiautomator dump / dumpsys /
+logcat，不必截图、也不必把应用拉到前台；结构化控件树用 codetool-android 的 android_ui_dump。
+容器内后台进程可清理：system_processes 查看、system_cleanup(confirm=true) 结束
+（Java 构建守护进程 / 无头 Chrome / 临时静态站；监听 3000 的后端始终保留）。
 """
 import base64
 import datetime
 import json
+import re
 import os
 import shutil
 import socket
@@ -34,9 +39,11 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+import xml.etree.ElementTree as ET
 
 BRIDGE = os.environ.get("CODETOOL_BROWSER_BRIDGE", "/usr/share/tawc/browser")
 SHIZUKU_BRIDGE = "/usr/share/tawc/shizuku"
+NOTIFY_DIR = os.environ.get("CODETOOL_NOTIFY_DIR", "/usr/share/tawc/notify/requests")
 
 # MCP initialize 返回给客户端/模型的服务说明：声明两类能力的依赖与前置检查
 INSTRUCTIONS = (
@@ -46,7 +53,11 @@ INSTRUCTIONS = (
     "2) shizuku_*：通过 Shizuku 桥以 shell（adb，uid 2000）身份执行 Android 命令、"
     "screencap 截屏、uiautomator dump 导出控件树，不需要 root / 无线调试。"
     "首次使用前先调 shizuku_status；未授权时提示用户到 app 首页点「Shizuku」行授权，"
-    "不要改用 adb / 无线调试。\n"
+    "不要改用 adb / 无线调试。调试 App 通常不必截图、也不必拉前台：用 shizuku_exec 跑 "
+    "dumpsys / logcat / pm / am，配合 codetool-android 的 android_logcat / android_ui_dump；"
+    "截图只在渲染 / 白屏 / 样式问题、控件树不足以判断时使用。\n"
+    "后台进程清理（system_cleanup）与任务通知（notify_user）在独立的 codetool-sys server，"
+    "不依赖浏览器。\n"
     "截图与控件树都落盘到共享目录并返回容器内可读路径；判断界面优先读控件树，"
     "控件树不足以判断（白屏 / 渲染异常）时才截图。"
 )
@@ -80,12 +91,12 @@ TOOLS = [
     },
     {
         "name": "browser_open",
-        "description": "打开 URL。默认带窗口：若 9223「Chrome 调试」已就绪，会在其中新开标签（模型可操作、用户可见）；否则转发给普通可见 Chrome（只能看，模型操作不了）。传 target:gui 强制要求 9223 就绪；未就绪会明确报错，不会冷启动。传 headless:true 或 target:headless 用后台无头 Chrome（CDP 9222）。",
+        "description": "打开 URL。默认走后台无头 Chrome（CDP 9222；可截 CanvasKit 画布、点击、输入，不需要合成器、不受 surface 超时影响）——模型单方面干活一律用默认即可。只有需要用户也能看到/一起看（确认界面、人工填验证码/登录、演示）时才传 target:gui：会在合成器可见的「Chrome 调试」（9223）开新标签（模型同样可操作）；MCP 不能直接启动合成器或它，需让用户先打开合成器并在桌面点「Chrome 调试」；未就绪会明确报错、不会冷启动。传 headless:false 走旧路径转发给普通可见 Chrome（只能看，模型操作不了）。",
         "inputSchema": {"type": "object", "properties": {
             "url": {"type": "string", "description": "http(s) URL 或 file:// 路径"},
-            "headless": {"type": "boolean", "description": "true=后台无头（不显示窗口）"},
+            "headless": {"type": "boolean", "description": "默认 true（后台无头，不显示窗口）"},
             "target": {"type": "string", "enum": ["headless", "gui"],
-                       "description": "gui=在合成器可见的 Chrome 调试里打开；headless=后台无头"}
+                       "description": "headless=后台无头（默认）；gui=在合成器可见的 Chrome 调试里打开（需用户一起看时用）"}
         }, "required": ["url"]},
     },
     {
@@ -109,10 +120,14 @@ TOOLS = [
     },
     {
         "name": "browser_screenshot",
-        "description": "截图到容器内 PNG。target=gui 截当前可见 Chrome 页面（会话级，合成器最小化/后台也能截）；target=headless 用无头 Chrome 渲染 URL 后截图。",
+        "description": "截图到容器内 PNG（含 Flutter CanvasKit 等 WebGL 画布：无头已改用 SwiftShader 软件渲染）。"
+                       "target=gui 截当前可见 Chrome 页面（会话级）；target=headless 时：不传 url 且 9222 已开 → 截当前页面（保留登录态/交互后状态，支持 tab），"
+                       "传 url 或 9222 未开 → 临时无头实例渲染该 URL 后截图（wait_ms 控制等首屏时间，默认 8000ms，Flutter 首帧需要）。",
         "inputSchema": {"type": "object", "properties": {
-            "url": {"type": "string", "description": "target=headless 时必填；gui 忽略"},
+            "url": {"type": "string", "description": "不传则截 9222 当前页面；传了则用临时无头实例打开该 URL 截图"},
             "path": {"type": "string", "description": "输出 PNG 路径，默认 /tmp/codetool-shot.png"},
+            "wait_ms": {"type": "integer", "description": "headless 临时实例等页面渲染的毫秒数，默认 8000"},
+            "tab": {"type": "integer", "description": "target=headless 截当前会话时使用的页面序号，默认 0"},
             "target": TARGET_PROP
         }},
     },
@@ -179,20 +194,25 @@ TOOLS = [
     },
     {
         "name": "shizuku_exec",
-        "description": "通过 Shizuku 以 shell（adb，uid 2000）身份在 Android 设备上执行命令并返回输出。用于调试 App：dumpsys 查状态、dumpsys window 查前台、pm/am 管理应用组件、settings 查系统设置、logcat 看日志等。无需 root，无需无线调试。命令经 sh -c 执行，内部 30s 超时。",
+        "description": "通过 Shizuku 以 shell（adb，uid 2000）身份在 Android 设备上执行命令并返回输出。调试 App 不必截图、也不必把应用拉到前台：dumpsys 查状态/前台、pm/am 管理组件、settings 查设置、logcat 看日志。结构化控件树优先用 android_ui_dump（本工具的 shizuku_ui_dump 也返回结构化结果）。无需 root，无需无线调试。命令经 sh -c 执行，默认 35s 超时。",
         "inputSchema": {"type": "object", "properties": {
-            "cmd": {"type": "string", "description": "要执行的 shell 命令，如 'dumpsys activity top'、'dumpsys window | grep mCurrentFocus'、'logcat -d -t 100'"}
+            "cmd": {"type": "string", "description": "要执行的 shell 命令，如 'dumpsys activity top'、'dumpsys window | grep mCurrentFocus'、'logcat -d -t 100'"},
+            "timeout_ms": {"type": "integer", "description": "超时毫秒，默认 35000，上限 120000（长命令用）"},
         }, "required": ["cmd"]},
     },
     {
         "name": "shizuku_screenshot",
-        "description": "通过 Shizuku 截取当前 Android 屏幕（screencap），PNG 保存到共享目录，返回容器内可读的路径。用于看 App 实际界面——比无线调试截图方便，不需要连 adb。",
+        "description": "通过 Shizuku 截取当前 Android 屏幕（screencap），PNG 保存到共享目录，返回容器内可读的路径。只在渲染/白屏/样式问题、控件树不足以判断时使用；排查状态优先 android_logcat / android_exec / android_ui_dump。不需要连 adb。",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "shizuku_ui_dump",
-        "description": "通过 Shizuku 用 uiautomator dump 导出当前界面的控件树（XML），返回容器内可读的路径。用于精确获取 App 界面上每个控件的文字、坐标、resource-id，定位 UI 元素比看截图更准。",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "用 uiautomator dump 导出当前界面控件树。默认返回结构化层级（文字/content-desc/resource-id/坐标/可点击），定位元素比截图准也省 token；include_xml=true 返回原始 XML，package 可只保留某个包。与 codetool-android 的 android_ui_dump 输出格式一致。",
+        "inputSchema": {"type": "object", "properties": {
+            "include_xml": {"type": "boolean", "description": "返回原始 XML，默认 false"},
+            "package": {"type": "string", "description": "只显示该包名的节点，如 com.example.app"},
+            "max_nodes": {"type": "integer", "description": "最多显示多少节点，默认 120"},
+        }},
     },
     {
         "name": "model_list",
@@ -306,7 +326,11 @@ def headless(args, timeout=60):
     # 用完立即删，避免 /tmp 里堆几十个 Chrome profile。
     profile = tempfile.mkdtemp(prefix="codetool-headless-")
     try:
-        cmd = [exe, "--headless", "--no-sandbox", "--disable-gpu",
+        # 不要加 --disable-gpu：Flutter(CanvasKit) 等 WebGL 画布在无头下会变成空白截图。
+        # 用 ANGLE+SwiftShader 软件 WebGL，无头也能真正把画布渲染进 PNG。
+        cmd = [exe, "--headless", "--no-sandbox",
+               "--enable-unsafe-swiftshader", "--use-angle=swiftshader",
+               "--ignore-gpu-blocklist",
                "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
                "--user-data-dir=" + profile] + args
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -473,12 +497,14 @@ def tool_open(a):
     if not browser_installed():
         return INSTALL_HINT
     url = a.get("url") or "about:blank"
-    headless = bool(a.get("headless", False))
     explicit = _explicit_target(a)
+    # 默认无头（模型单方面干活：截图/操作 UI 都不需要合成器）。
+    # 只有显式 target=gui，或调用方明确传 headless:false（旧语义=带窗口）才走可见 Chrome。
+    visible = explicit == "gui" or a.get("headless") is False
 
     # GUI 调试实例：可见、可被模型操作。9223 没起来时绝不冷启动——
     # 合成器后台没有可用 host surface，冷启动会 SIGTRAP。
-    if explicit == "gui" or (not headless and explicit == "" and cdp_up_at(CDP_GUI)):
+    if explicit == "gui" or (visible and cdp_up_at(CDP_GUI)):
         if not cdp_up_at(CDP_GUI):
             return ("GUI 调试 Chrome（9223）未就绪。\n"
                     "请先在合成器桌面点「Chrome 调试」，等 browser_status 显示 9223 就绪后再试；"
@@ -490,9 +516,9 @@ def tool_open(a):
         except Exception as e:
             return "GUI 调试 Chrome 打开失败：%s" % e
 
-    # 旧路径：9223 没起来时，带窗口请求仍走 app 文件桥转发给默认 profile 的
+    # 旧路径：9223 没起来时，headless:false 仍走 app 文件桥转发给默认 profile 的
     # 可见 Chrome（只能给用户看，模型操作不了）。
-    if not headless and explicit == "":
+    if visible:
         res = bridge_request("open", url=url, gui=True)
         if res.get("ok"):
             return res.get("message") or "已在 GUI 合成器（带窗口）打开：%s" % url
@@ -500,7 +526,7 @@ def tool_open(a):
                 "想让模型操作可见页面，先点桌面「Chrome 调试」再传 target:gui。"
                 % (res.get("message") or "带窗口打开失败"))
 
-    # headless 模式：复用后台无头 Chrome
+    # 默认 / headless 模式：复用后台无头 Chrome
     if cdp_up_at(CDP_HEADLESS):
         try:
             return create_target(url, target="headless")
@@ -516,11 +542,11 @@ def tool_open(a):
                 return "CDP 新标签失败：%s（HTTP 回退也失败：%s）" % (e, e2)
     # headless 分支必须显式带 headless=true：service 端按 headless 字段判定，
     # 只发无标志 open 会被当成带窗口请求（合成器开着时走 GUI 分支返回引导文案）。
-    res = bridge_request("open", url=url, headless=True)
+    res = bridge_request("open", url=url, headless=True, timeout=45)
     if not res.get("ok"):
         return res.get("message") or "打开失败：app 侧未响应"
     # 拉 Chrome 是异步的：等 CDP 起来再返回，模型紧接着 browser_eval 才不会扑空。
-    if wait_cdp(10, target="headless"):
+    if wait_cdp(20, target="headless"):
         # CDP 就绪 ≠ 页面已渲染：再等 document.title 非空，避免下游第一次
         # browser_eval("document.title") 拿到空串（实测约需 1~2 秒）。
         wait_title_settled(5, target="headless")
@@ -620,13 +646,37 @@ def tool_screenshot(a):
                 return ("截图超时：合成器可能已被系统回收/不在前台，Chrome 页面没有可用 surface。\n"
                         "browser_eval / click / type 仍可用；请从终端「显示」恢复合成器后再截图。")
             return "截图失败：%s" % e
-    # headless：保留原来的 URL 级临时实例截图（不依赖已打开的 9222 会话）
+    # headless：
+    # 1) 未传 url 且 9222 会话已开 → 直接 CDP 截当前页面（保留登录态/交互后的状态，支持 tab）；
+    # 2) 传了 url 或 9222 未开 → URL 级临时实例截图，用 --virtual-time-budget 等首屏渲染完
+    #    （Flutter 首帧要几秒；不等的话截到的还是白屏）。
+    url = a.get("url")
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    if not url and cdp_up_at(CDP_HEADLESS):
+        try:
+            ws = _get_page_ws(int(a.get("tab", 0)), "headless")
+        except Exception:
+            ws = None
+        if ws:
+            try:
+                r = ws_call(ws, "Page.captureScreenshot", {"format": "png"}, timeout=20)
+                data = r.get("result", {}).get("data")
+                if data:
+                    with open(path, "wb") as f:
+                        f.write(base64.b64decode(data))
+                    return "截图已保存：%s（后台无头 Chrome 9222 当前页面）" % path
+            except Exception as e:
+                pass  # 退回 URL 级一次性截图
     try:
         os.remove(path)
     except OSError:
         pass
-    out = headless(["--window-size=1280,720", "--screenshot=" + path,
-                    a.get("url") or "about:blank"])
+    wait_ms = int(a.get("wait_ms") or 8000)
+    out = headless(["--window-size=1280,720", "--hide-scrollbars",
+                    "--virtual-time-budget=%d" % max(wait_ms, 1000),
+                    "--screenshot=" + path, url or "about:blank"])
     if not os.path.isfile(path):
         return "截图失败：%s" % (out or "无头 Chrome 未生成文件")
     return "截图已保存：%s（存在）" % path
@@ -874,7 +924,11 @@ def shizuku_exec(a):
     cmd = (a.get("cmd") or "").strip()
     if not cmd:
         return "缺少 cmd"
-    r = shizuku_exec_raw(cmd)
+    try:
+        timeout_ms = max(1_000, min(120_000, int(a.get("timeout_ms", 35_000))))
+    except (TypeError, ValueError):
+        timeout_ms = 35_000
+    r = shizuku_exec_raw(cmd, timeout=max(5, timeout_ms // 1000))
     if not r.get("ok"):
         return "Shizuku 执行失败：%s" % r.get("message", "未知错误")
     return r.get("message", "")
@@ -888,12 +942,99 @@ def shizuku_screenshot():
     return "截图已保存：%s（PNG，容器内可直接读）。" % r.get("message", "").split("：")[-1]
 
 
-def shizuku_ui_dump():
+def _share_path(message, fallback):
+    """从 app 的响应文案里取「容器内 /usr/share/tawc/...」路径。"""
+    m = re.search(r"容器内\s+([^）)]+)", message or "")
+    return m.group(1).strip() if m else fallback
+
+
+def _xml_summary(path, pkg="", max_nodes=120):
+    """把 uiautomator XML 压成「缩进层级 + 关键属性」，和 android_ui_dump 的输出保持一致。
+
+    只保留有文字 / content-desc / resource-id 或可点击的节点：纯布局容器没有信息量。
+    """
+    try:
+        root = ET.parse(path).getroot()
+    except Exception as e:
+        return "解析控件树失败：%s" % e
+    total = len(list(root.iter("node")))
+    packages = []
+    lines = []
+
+    def walk(node, depth):
+        if len(lines) >= max_nodes:
+            return
+        n_pkg = node.get("package", "") or ""
+        if n_pkg and n_pkg not in packages:
+            packages.append(n_pkg)
+        if pkg and n_pkg and n_pkg != pkg:
+            for ch in list(node):
+                walk(ch, depth)
+            return
+        text = " ".join((node.get("text", "") or "").split())
+        desc = " ".join((node.get("content-desc", "") or "").split())
+        rid = node.get("resource-id", "") or ""
+        cls = (node.get("class", "") or "").rsplit(".", 1)[-1]
+        clickable = node.get("clickable", "") == "true"
+        if text or desc or rid or clickable:
+            parts = []
+            if text:
+                parts.append('text="%s"' % (text[:60] + ("…" if len(text) > 60 else "")))
+            if desc:
+                parts.append('desc="%s"' % (desc[:40] + ("…" if len(desc) > 40 else "")))
+            if rid:
+                parts.append(rid)
+            if cls:
+                parts.append(cls)
+            m = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+            if m:
+                parts.append("(%s,%s)-(%s,%s)" % m.groups())
+            if clickable:
+                parts.append("clickable")
+            lines.append("  " * min(depth, 12) + " ".join(parts))
+        for ch in list(node):
+            walk(ch, depth + 1)
+
+    if root.tag == "hierarchy":
+        for ch in list(root):
+            walk(ch, 0)
+    else:
+        walk(root, 0)
+    head = "控件树 %d 个节点" % total
+    if packages:
+        head += "，界面包名：" + "、".join(packages[:4])
+    if pkg:
+        head += "（已过滤 package=%s）" % pkg
+    body = "\n".join(lines) if lines else "（没有可展示的文字/可点击节点）"
+    tail = ""
+    if len(lines) >= max_nodes:
+        tail = "\n…（已截断，仅显示前 %d 个有信息量的节点）" % max_nodes
+    return head + "\n" + body + tail
+
+
+def shizuku_ui_dump(a=None):
+    a = a or {}
     # 走专用 ui_dump action：uiautomator dump 到 /data/local/tmp，app 拷进 share
     r = bridge_request("ui_dump", timeout=35, bridge=SHIZUKU_BRIDGE)
     if not r.get("ok"):
         return "UI dump 失败：%s" % r.get("message", "未知错误")
-    return "控件树已导出：%s（XML，容器内可直接读）。" % r.get("message", "").split("：")[-1]
+    path = _share_path(r.get("message", ""), SHIZUKU_BRIDGE + "/ui.xml")
+    if not os.path.isfile(path):
+        return "控件树已导出，但容器内读不到文件（%s）。原始返回：%s" % (
+            path, r.get("message", ""))
+    if _as_bool(a.get("include_xml"), False):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                return "控件树 XML（%s）：\n%s" % (path, _clip(f.read()))
+        except OSError as e:
+            return "读取控件树失败：%s" % e
+    try:
+        max_nodes = max(10, min(400, int(a.get("max_nodes", 120))))
+    except (TypeError, ValueError):
+        max_nodes = 120
+    pkg = str(a.get("package", "") or "").strip()
+    return (_xml_summary(path, pkg=pkg, max_nodes=max_nodes) +
+            "\n\n原始 XML：%s（include_xml=true 可直接返回）" % path)
 
 
 # ---------- AI 模型定时切换（与 app 侧 ModelScheduleManager 共用同一份规则文件） ----------
@@ -906,6 +1047,27 @@ def _read_json(path, default):
             return json.load(f)
     except Exception:
         return default
+
+
+def _clip(text, limit=60000):
+    s = str(text or "")
+    if len(s) <= limit:
+        return s
+    return s[:limit] + "\n...（已截断，原文共 %d 字符）" % len(s)
+
+
+def _as_bool(v, default=False):
+    """宽松布尔解析：模型有时把 true/false 传成字符串（"false" 的 bool() 是 True）。"""
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    s = str(v).strip().lower()
+    if s in ("1", "true", "yes", "on", "y"):
+        return True
+    if s in ("0", "false", "no", "off", "n", ""):
+        return False
+    return default
 
 
 def _parse_hm(v):
@@ -1055,11 +1217,11 @@ def model_schedule_set(a):
         elif a.get(tk) is not None:
             cur[tk] = str(a[tk]).strip()
     if a.get("enabled") is not None:
-        cur["enabled"] = bool(a["enabled"])
+        cur["enabled"] = _as_bool(a["enabled"], cur.get("enabled", False))
     if a.get("weekendOff") is not None:
-        cur["weekendOff"] = bool(a["weekendOff"])
+        cur["weekendOff"] = _as_bool(a["weekendOff"], cur.get("weekendOff", True))
     if a.get("holidayOff") is not None:
-        cur["holidayOff"] = bool(a["holidayOff"])
+        cur["holidayOff"] = _as_bool(a["holidayOff"], cur.get("holidayOff", True))
     if cur.get("enabled") and (not cur.get("peakModel") or not cur.get("offModel")):
         return "启用前必须同时设置 peakModel 与 offModel（先调 model_list 选模型）。"
     os.makedirs(os.path.dirname(SCHEDULE_FILE), exist_ok=True)
@@ -1071,6 +1233,8 @@ def model_schedule_set(a):
             "请让用户回 app「AI 模型」页一次（或重开 app），新边界时间才会排进闹钟；"
             "已过边界会立即补切一次。\n\n" % SCHEDULE_FILE) + model_schedule_get()
 
+
+# ---------- 任务完成通知（文案增强：模型主动推送） ----------
 
 def call_tool(name, a):
     try:
@@ -1116,9 +1280,11 @@ def call_tool(name, a):
                     "- target=gui：合成器里可见的「Chrome 调试」（CDP 9223）。\n"
                     "  流程：打开合成器 → 桌面点「Chrome 调试」→ browser_status 显示 9223 就绪；\n"
                     "  之后 browser_eval/click/type/screenshot/dom/console/layout 传 target:gui。\n"
-                    "  合成器最小化到后台仍可操作，但不要在后台冷启动 Chrome。\n"
-                    "- browser_open 默认带窗口：9223 已就绪就在其中开新标签；"
-                    "否则转发给普通可见 Chrome（只能看，不能操作）。\n"
+                    "  合成器最小化/切到后台仍可操作与截图（离屏渲染），切回前台自动恢复画面；"
+                    "但不要在合成器后台冷启动可见 Chrome（会崩）。\n"
+                    "  MCP 不能直接启动合成器或「Chrome 调试」：9223 未就绪时请让用户先打开合成器并点桌面图标。\n"
+                    "- browser_open 默认走无头 9222（不显示窗口）；只有显式传 target:gui 才走可见 Chrome 调试，"
+                    "未就绪会明确报错、不会冷启动。\n"
                     "- browser_click / browser_type：真实鼠标/文本输入；"
                     "browser_screenshot：GUI 模式截当前页面。\n"
                     "深度调试：browser_console / browser_layout。\n"
@@ -1147,7 +1313,7 @@ def main():
             result = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "codetool-browser", "version": "1.0.1"},
+                "serverInfo": {"name": "codetool-browser", "version": "1.0.2"},
                 "instructions": INSTRUCTIONS,
             }
         elif method == "tools/list":

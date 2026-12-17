@@ -376,7 +376,8 @@ def probe(root, limits=None):
         if "pom.xml" in files:
             command(project, ["mvn", "test"], "test")
         if "gradle" in ecosystems:
-            command(project, ["./gradlew" if "gradlew" in files else "gradle", "tasks"],
+            # 用 sh 解释器跑 gradlew：手机存储（FUSE）上执行位不可靠
+            command(project, ["sh", "./gradlew", "tasks"] if "gradlew" in files else ["gradle", "tasks"],
                     "discover-tasks")
         if "harmonyos" in ecosystems:
             if "hvigorw" in files:

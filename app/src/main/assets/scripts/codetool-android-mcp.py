@@ -20,14 +20,25 @@ from urllib.parse import urlparse
 
 CLI = os.environ.get("CODETOOL_SHIZUKU_CLI", "/usr/local/bin/codetool-shizuku")
 
-# MCP initialize 返回给客户端/模型的服务说明：声明本服务的执行身份与前置条件
+# MCP initialize 返回给客户端/模型的服务说明：声明本服务的执行身份、前置条件，
+# 以及「不截图、不拉前台也能调试」的间接路径（模型据此少做无效操作）。
 INSTRUCTIONS = (
-    "codetool-android 提供结构化 Android UI 自动化。全部 android_* 工具都通过 Shizuku 桥"
-    "以 shell（adb，uid 2000）身份执行，不需要 root，也不需要无线调试。"
-    "开始任何 UI 操作前先调用 android_status 确认桥与授权；未授权时提示用户到 app 首页"
-    "点「Shizuku」那一行申请授权，不要改用 adb / 无线调试。"
-    "需要 dumpsys / logcat / pm / am 等任意命令时用 codetool-browser 的 shizuku_exec。"
+    "codetool-android 提供结构化 Android 调试与 UI 自动化。全部 android_* 工具都通过 Shizuku 桥"
+    "以 shell（adb，uid 2000）身份执行：不需要 root，也不需要无线调试。\n"
+    "开始前先调 android_status 确认桥与授权；未授权时提示用户到 app 首页点「Shizuku」那一行授权，"
+    "不要改用 adb / 无线调试。\n"
+    "调试正在运行的 App 不必截图，也不一定需要把它拉到前台：\n"
+    "- android_current_app / android_exec('dumpsys activity top')：看前台与任务栈；\n"
+    "- android_logcat：读指定应用最近日志（崩溃、异常、网络失败）；\n"
+    "- android_ui_dump：默认返回结构化控件树（文字 / content-desc / resource-id / 坐标 / 可点击），"
+    "定位元素比截图准、也省 token；\n"
+    "- android_screenshot：只在渲染 / 白屏 / 样式问题、控件树不足以判断时使用；\n"
+    "- android_exec：需要 dumpsys / pm / am / settings / cmd 等任意命令时直接用本服务的工具，"
+    "不必切换到其它 server。\n"
+    "典型顺序：android_status → android_current_app（或 android_logcat）→ android_ui_dump → "
+    "android_tap_text / android_type → 再 dump 一次确认。"
 )
+
 UI_PATH = os.environ.get("CODETOOL_UI_PATH", "/tmp/codetool-ui.xml")
 SHOT_PATH = os.environ.get("CODETOOL_SHOT_PATH", "/tmp/codetool-screen.png")
 MAX_TEXT = 60000
@@ -187,6 +198,79 @@ def _candidate_text(nodes, limit=20):
     return "\n".join(rows)
 
 
+def _brief(v, limit=60):
+    """单行化 + 截断：控件文字可能是整段文章，通知/列表里塞不下。"""
+    s = " ".join(str(v or "").split())
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
+def _ui_summary(xml_text, pkg="", max_nodes=120):
+    """把 uiautomator XML 压成「缩进层级 + 关键属性」的文本，直接给模型看。
+
+    只保留有文字 / content-desc / resource-id 或可点击的节点：
+    纯布局容器没有信息量，全量输出既费 token 又难读。
+    """
+    try:
+        root = ET.fromstring(xml_text)
+    except Exception as e:
+        return "解析控件树失败：%s" % e
+    total = len(list(root.iter("node")))
+    packages = []
+    lines = []
+
+    def walk(node, depth):
+        if len(lines) >= max_nodes:
+            return
+        n_pkg = node.get("package", "") or ""
+        if n_pkg and n_pkg not in packages:
+            packages.append(n_pkg)
+        if pkg and n_pkg and n_pkg != pkg:
+            for ch in list(node):
+                walk(ch, depth)
+            return
+        text = node.get("text", "") or ""
+        desc = node.get("content-desc", "") or ""
+        rid = node.get("resource-id", "") or ""
+        cls = (node.get("class", "") or "").rsplit(".", 1)[-1]
+        clickable = node.get("clickable", "") == "true"
+        if text or desc or rid or clickable:
+            parts = []
+            if text:
+                parts.append('text="%s"' % _brief(text))
+            if desc:
+                parts.append('desc="%s"' % _brief(desc, 40))
+            if rid:
+                parts.append(rid)
+            if cls:
+                parts.append(cls)
+            m = BOUNDS_RE.match(node.get("bounds", ""))
+            if m:
+                x1, y1, x2, y2 = m.groups()
+                parts.append("(%s,%s)-(%s,%s)" % (x1, y1, x2, y2))
+            if clickable:
+                parts.append("clickable")
+            lines.append("  " * min(depth, 12) + " ".join(parts))
+        for ch in list(node):
+            walk(ch, depth + 1)
+
+    if root.tag == "hierarchy":
+        # uiautomator dump 的根是 <hierarchy>，真正的界面节点在下一层
+        for ch in list(root):
+            walk(ch, 0)
+    else:
+        walk(root, 0)
+    head = "控件树 %d 个节点" % total
+    if packages:
+        head += "，界面包名：" + "、".join(packages[:4])
+    if pkg:
+        head += "（已过滤 package=%s）" % pkg
+    body = "\n".join(lines) if lines else "（没有可展示的文字/可点击节点）"
+    tail = ""
+    if len(lines) >= max_nodes:
+        tail = "\n…（已截断，仅显示前 %d 个有信息量的节点）" % max_nodes
+    return head + "\n" + body + tail
+
+
 def tool_status(a):
     ok, st = run_cli(["status"])
     if not ok:
@@ -235,10 +319,57 @@ def tool_ui_dump(a):
     data, msg = _dump_ui()
     if data is None:
         return msg
-    if bool(a.get("include_xml", False)):
+    include_xml = bool(a.get("include_xml", False))
+    pkg = str(a.get("package", "") or "").strip()
+    if include_xml:
         return msg + "\n\n--- UI XML ---\n" + clip(data)
-    return (msg + "\n提示：默认只返回路径；需要 XML 传 include_xml=true；"
-            "要按文字点击用 android_tap_text。")
+    try:
+        max_nodes = _int_arg(a, "max_nodes", default=120, lo=10, hi=400)
+    except ValueError as e:
+        return str(e)
+    return (msg + "\n\n" + _ui_summary(data, pkg=pkg, max_nodes=max_nodes) +
+            "\n\n提示：需要原始 XML 传 include_xml=true；按文字点击用 android_tap_text。")
+
+
+def tool_exec(a):
+    cmd = str(a.get("command", "") or "").strip()
+    if not cmd:
+        return "缺少 command（例如 dumpsys activity top / pm list packages / settings get global adb_enabled）"
+    if len(cmd) > 4000:
+        return "命令过长（上限 4000 字符）"
+    try:
+        timeout_ms = _int_arg(a, "timeout_ms", default=30000, lo=1000, hi=120000)
+    except ValueError as e:
+        return str(e)
+    ok, out = exec_cmd(cmd, timeout=max(5, timeout_ms // 1000))
+    if not ok and not out:
+        return "命令执行失败（无输出）"
+    return out if out else "（命令成功，无输出）"
+
+
+def tool_logcat(a):
+    try:
+        lines = _int_arg(a, "lines", default=200, lo=1, hi=2000)
+    except ValueError as e:
+        return str(e)
+    pkg = str(a.get("package", "") or "").strip()
+    filt = str(a.get("filter", "") or "").strip()
+    cmd = "logcat -d -t %d" % lines
+    if pkg:
+        if not PKG_RE.match(pkg):
+            return "包名不合法：%s" % pkg
+        ok, pid = exec_cmd("pidof %s" % pkg)
+        pid = (pid or "").strip().split()[0] if ok else ""
+        if not pid.isdigit():
+            return ("应用 %s 当前没有运行进程（pidof 无输出）。"
+                    "先 android_launch 启动，或去掉 package 改用 filter 关键字过滤全量日志。" % pkg)
+        cmd += " --pid=%s" % pid
+    if filt:
+        cmd += " | grep -i -- %s" % shlex.quote(filt)
+    ok, out = exec_cmd(cmd, timeout=45)
+    if not ok and not out:
+        return "读取日志失败（无输出）"
+    return out if out else "（没有匹配的日志）"
 
 
 def tool_tap(a):
@@ -400,22 +531,24 @@ def tool_share_text(a):
 
 def tool_help(a):
     return (
-        "codetool-android：结构化 Android UI 自动化（Shizuku，shell 身份）。\n"
-        "先 android_status 确认授权，再用 android_current_app / android_launch / "
-        "android_ui_dump。\n"
+        "codetool-android：结构化 Android 调试与 UI 自动化（Shizuku，shell 身份）。\n"
+        "先 android_status 确认授权，再用 android_current_app / android_launch。\n"
+        "调试不必截图、不必拉前台：android_exec（dumpsys / pm / am / settings）、"
+        "android_logcat（按包名或关键字看日志）、android_ui_dump（默认返回结构化控件树）。\n"
         "点击优先用 android_tap_text（按文字/资源 id 找控件并点中心），"
         "找不到再 android_tap 坐标；\n"
         "输入用 android_type（仅 ASCII），按键用 android_key，滑动用 android_swipe；\n"
+        "android_screenshot 只在渲染/白屏/样式问题、控件树不足以判断时使用；\n"
         "android_notifications 默认只返回包名，include_content=true 才返回正文；\n"
         "android_share_text 会打开系统分享面板；android_clipboard 仅在系统支持 cmd clipboard 时可用，\n"
-        "Android 10+ 常见限制会明确报错，不要假设读写成功。任意 shell 命令仍用 shizuku_exec。"
+        "Android 10+ 常见限制会明确报错，不要假设读写成功。"
     )
 
 
 TOOLS = [
     {
         "name": "android_status",
-        "description": "检查 Shizuku 桥 / 授权状态，并返回 Android 版本、型号、屏幕尺寸与密度。做任何 UI 操作前先调用。",
+        "description": "检查 Shizuku 桥 / 授权状态，并返回 Android 版本、型号、屏幕尺寸与密度。做任何 UI 操作前先调用；调试不必先截图、也不一定要把应用拉到前台（配合 android_exec / android_logcat / android_ui_dump 即可排查）。",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -439,10 +572,29 @@ TOOLS = [
         }, "required": ["url"]},
     },
     {
-        "name": "android_ui_dump",
-        "description": "导出当前界面控件树 XML。默认只返回容器内路径；include_xml=true 返回 XML（可能较大）。",
+        "name": "android_exec",
+        "description": "以 shell（uid 2000）执行任意 Android 命令并返回输出。调试不必截图/拉前台时优先用它：dumpsys activity top、dumpsys package <pkg>、logcat -d、pm list packages、am start、settings get 等。",
         "inputSchema": {"type": "object", "properties": {
-            "include_xml": {"type": "boolean", "description": "是否直接返回 XML，默认 false"},
+            "command": {"type": "string", "description": "完整命令（经 sh -c 执行，支持管道/重定向）"},
+            "timeout_ms": {"type": "integer", "description": "超时毫秒，默认 30000，上限 120000"},
+        }, "required": ["command"]},
+    },
+    {
+        "name": "android_logcat",
+        "description": "读取 Android 日志（logcat -d）。传 package 只看该应用进程（崩溃/异常排查），或传 filter 关键字过滤；不需要把应用拉到前台。",
+        "inputSchema": {"type": "object", "properties": {
+            "lines": {"type": "integer", "description": "最近多少行，默认 200，上限 2000"},
+            "package": {"type": "string", "description": "只看该包名进程的日志（进程须在运行）"},
+            "filter": {"type": "string", "description": "关键字过滤（grep -i）"},
+        }},
+    },
+    {
+        "name": "android_ui_dump",
+        "description": "导出当前界面控件树，默认返回结构化层级（文字/content-desc/resource-id/坐标/可点击），定位元素比截图准也省 token；include_xml=true 返回原始 XML，package 可只保留某个包。",
+        "inputSchema": {"type": "object", "properties": {
+            "include_xml": {"type": "boolean", "description": "返回原始 XML，默认 false"},
+            "package": {"type": "string", "description": "只显示该包名的节点，如 com.example.app"},
+            "max_nodes": {"type": "integer", "description": "最多显示多少节点，默认 120"},
         }},
     },
     {
@@ -538,6 +690,10 @@ def call_tool(name, a):
             return tool_launch(a)
         if name == "android_open_url":
             return tool_open_url(a)
+        if name == "android_exec":
+            return tool_exec(a)
+        if name == "android_logcat":
+            return tool_logcat(a)
         if name == "android_ui_dump":
             return tool_ui_dump(a)
         if name == "android_tap":
@@ -584,7 +740,7 @@ def main():
             result = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "codetool-android", "version": "1.0.1"},
+                "serverInfo": {"name": "codetool-android", "version": "1.0.2"},
                 "instructions": INSTRUCTIONS,
             }
         elif method == "tools/list":

@@ -27,6 +27,10 @@ object AppSettings {
     private const val KEY_GPU_ACCEL = "gpu_accel"
     private const val KEY_GPU_ENABLED = "gpu_enabled"
     private const val KEY_TITLE_BAR_BURN_IN = "title_bar_burn_in"
+    private const val KEY_AI_TASK_NOTIFY = "ai_task_notify"
+
+    /** 默认开启：AI 任务完成通知（用户可在「AI 模型」页关闭）。 */
+    const val DEFAULT_AI_TASK_NOTIFY = true
 
     /** 默认终端字号（dp）。Termux 默认 14，这里调大。 */
     const val DEFAULT_FONT_SIZE = 30
@@ -320,6 +324,22 @@ object AppSettings {
     fun setTitleBarBurnIn(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_TITLE_BAR_BURN_IN, enabled).apply()
+    }
+
+    // ---------------- AI 任务完成通知 ----------------
+
+    /**
+     * opencode 每轮任务结束时发手机通知（默认开）。
+     * 关闭后 App 侧直接丢弃容器写来的请求；插件本身不用改，随时可再打开。
+     * 只在「用户不在终端页」时提醒（[com.codetool.app.ai.NotifyBridge] 判断）。
+     */
+    fun aiTaskNotify(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AI_TASK_NOTIFY, DEFAULT_AI_TASK_NOTIFY)
+
+    fun setAiTaskNotify(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AI_TASK_NOTIFY, enabled).apply()
     }
 
 }

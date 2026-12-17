@@ -15,6 +15,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.codetool.app.ai.AiModelManager
 import com.codetool.app.ai.ModelScheduleManager
+import com.codetool.app.ai.NotifyBridge
+import com.codetool.app.util.AppSettings
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -46,6 +48,10 @@ class AiModelsFragment : Fragment() {
 
     // 定时任务入口摘要（完整设置已移到独立「定时任务」页）
     private lateinit var tvScheduleSummary: MaterialTextView
+
+    // 任务完成通知开关
+    private lateinit var swAiNotify: MaterialSwitch
+    private lateinit var tvAiNotifyHint: MaterialTextView
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
@@ -80,6 +86,26 @@ class AiModelsFragment : Fragment() {
         }
         v.findViewById<MaterialButton>(R.id.btnAiSync).setOnClickListener { syncToCli() }
 
+        // ---- 任务完成通知开关：opencode 每轮结束 → 手机通知（默认开，可随时关闭）----
+        swAiNotify = v.findViewById(R.id.swAiNotify)
+        tvAiNotifyHint = v.findViewById(R.id.tvAiNotifyHint)
+        v.findViewById<MaterialButton>(R.id.btnAiNotifyTest).setOnClickListener {
+            if (!AppSettings.aiTaskNotify(requireContext().applicationContext)) {
+                toast("通知已关闭，先打开上面的开关")
+                return@setOnClickListener
+            }
+            NotifyBridge.enqueueTest(requireContext().applicationContext)
+            toast("已发送测试通知（若没出现请检查系统通知权限）")
+        }
+        swAiNotify.setOnCheckedChangeListener { _, checked ->
+            val app = requireContext().applicationContext
+            AppSettings.setAiTaskNotify(app, checked)
+            // 关闭时清掉待发请求：重新打开不会一次性弹出堆积的旧通知
+            if (!checked) NotifyBridge.clearPending(app)
+            renderNotifyState()
+        }
+        renderNotifyState()
+
         // 定时任务入口：点卡片跳到「定时任务」页（完整设置在那）
         tvScheduleSummary = v.findViewById(R.id.tvScheduleSummary)
         v.findViewById<com.google.android.material.card.MaterialCardView>(R.id.cardScheduleEntry)
@@ -98,6 +124,35 @@ class AiModelsFragment : Fragment() {
         super.onResume()
         refresh()
         if (::tvScheduleSummary.isInitialized) renderScheduleSummary()
+        if (::swAiNotify.isInitialized) renderNotifyState()
+    }
+
+    /**
+     * 渲染「任务完成通知」开关 + 提示：
+     * - 关：说明已关闭；
+     * - 开但通知权限被拒：提示可点此处去系统设置授权；
+     * - 正常：说明触发条件（每轮结束 / 正在看终端时不打扰）。
+     */
+    private fun renderNotifyState() {
+        val app = requireContext().applicationContext
+        val enabled = AppSettings.aiTaskNotify(app)
+        swAiNotify.isChecked = enabled
+        val granted = androidx.core.app.NotificationManagerCompat.from(app).areNotificationsEnabled()
+        tvAiNotifyHint.text = when {
+            !enabled -> "已关闭：opencode 任务结束不再提醒（随时可再打开）"
+            !granted -> "通知权限未开启，点此处去系统设置允许通知"
+            else -> "opencode 每轮任务结束（含继续聊天）时通知；正在看终端页时不打扰"
+        }
+        tvAiNotifyHint.setOnClickListener {
+            if (!enabled) return@setOnClickListener
+            if (androidx.core.app.NotificationManagerCompat.from(app).areNotificationsEnabled()) return@setOnClickListener
+            runCatching {
+                startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, requireContext().packageName)
+                )
+            }
+        }
     }
 
     // ---------------- 定时任务入口摘要（完整设置已移到「定时任务」页） ----------------

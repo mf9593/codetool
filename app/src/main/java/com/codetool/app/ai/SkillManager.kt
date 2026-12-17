@@ -187,26 +187,37 @@ object SkillManager {
 2. 若浏览器未安装，告诉用户：到 app 的「工具 → 包管理」点「安装 Chrome」。
    **不要自行 apt install**。装好后 MCP 会后台无头启动，不需要点「显示」。
    （Firefox 可以装在桌面手动使用，但 browser_* MCP 只支持 Chrome / Chromium 的 CDP。）
-3. 默认用 headless；要操作用户能看到的窗口才用 `target=gui`。
-   CDP / 文件桥未就绪时先等 `browser_status` 自愈，**不要**默认让用户打开 GUI 合成器。
+3. **默认/绝大多数场景一律用 headless（9222）**：模型单方面干活——看 UI 用
+   `browser_screenshot`（能截 Flutter CanvasKit 画布），操作 UI 用 click/type/eval——
+   全部走无头，**不需要开合成器**，也不受合成器 surface 超时影响。
+   **只在需要用户也能看到 / 一起看时**（让用户确认界面、人工填验证码/登录、演示）
+   才用 `target=gui`。CDP / 文件桥未就绪时先等 `browser_status` 自愈，
+   **不要**默认让用户打开 GUI 合成器。
 
-## 操作合成器里可见的 Chrome（target=gui）
+## 操作合成器里可见的 Chrome（target=gui，仅用户需要一起看时）
 1. 让用户打开合成器（终端顶栏「显示」）。
 2. 点桌面「Chrome 调试」，等 `browser_status` 显示 `GUI CDP 9223：就绪`。
 3. `browser_open(url, target=gui)` 开标签；之后 `browser_eval / click / type /
-   screenshot / dom / console / layout` 都传 `target=gui`。
-4. 合成器最小化/切到别的 App 后仍可 eval/click/type/screenshot；但**不要**在后台冷启动
-   Chrome（没有 host surface，会崩）。
+   screenshot / dom / console / layout` 都传 `target=gui`。GUI 与无头已统一用
+   SwiftShader 软件 WebGL（去掉了 `--disable-gpu`），Flutter 画布同样能渲染/截图。
+4. 合成器最小化/切到别的 App 后仍可 eval/click/type/screenshot（后台离屏渲染保持帧回调，
+   实测 rAF/点击/截图均正常；切回前台自动恢复真实 surface）；但**不要**在后台冷启动
+   Chrome（没有 host surface，会崩）。MCP 无法直接启动合成器或「Chrome 调试」，
+   9223 未就绪时请让用户按上面 1、2 步手动打开。
 5. 如果截图返回「合成器可能已被系统回收」，让用户从终端「显示」恢复后再截；
    eval/click/type 仍可用。
 
 ## 通过 MCP 工具（推荐）
 - `browser_status()`：上面的前置检查。
-- `browser_open(url, headless?, target?)`：默认带窗口；9223 就绪时在可见调试 Chrome
-  开标签，否则转发给普通可见 Chrome（只能看，模型操作不了）。
+- `browser_open(url, target?)`：默认无头（9222，不显示窗口，模型可截图/点击/输入）；
+  只有需要用户也能看到/一起看时才传 `target=gui`（需先点桌面「Chrome 调试」，
+  9223 未就绪会明确报错、不会冷启动）。
 - `browser_list(target?)` / `browser_ws(target?)`：列出页面、拿 CDP WebSocket 端点。
 - `browser_dom(url?, target?)`：gui 读当前页面 outerHTML；headless 渲染 URL 后返回 DOM。
-- `browser_screenshot(url?, path?, target?)`：gui 截当前页面；headless 渲染 URL 后截图。
+- `browser_screenshot(url?, path?, wait_ms?, tab?, target?)`：gui 截当前页面；headless 不传 url
+  时截 9222 当前页面（保留登录态），传 url 则临时无头实例渲染后截图（内部走
+  `--virtual-time-budget`，默认等 8000ms）。无头已改用 SwiftShader 软件 WebGL，
+  **Flutter CanvasKit 画布也能截到**（不再白屏）。
 - `browser_eval(expression, target?)`：在已打开页面执行 JS，读运行结果 / 变量。
 - `browser_click(selector? / x,y, target?)`：真实鼠标点击。
 - `browser_type(text, selector?, target?)`：真实文本输入（支持中文）。
@@ -221,74 +232,77 @@ object SkillManager {
 browser_status → 写前端代码 → browser_open(file:///path/index.html) →
 browser_dom 或 browser_eval 检查渲染结果 → browser_screenshot 看视觉 →
 发现问题改代码 → 重开验证。
+
+## Flutter / CanvasKit 页面（画布 UI）
+- 截图：无头 9222 实例已用 SwiftShader 软件 WebGL，`browser_screenshot` 能截到画布；
+  首次打开 Flutter 页面等首帧需要几秒（传 url 时用 `wait_ms` 调大等待）。
+- 点/输入：先启用语义树——页面内执行
+  `document.querySelector('flt-semantics-placeholder').click()`（该节点只有 1x1、位于
+  -1,-1，直接按坐标点不到）。启用后 `flt-semantics` 节点带 role/文本/坐标，
+  可按坐标用 `browser_click`，文本输入用 `browser_type`（CDP `Input.insertText`，
+  不要用 JS 改 value / dispatchEvent，Flutter 不认合成事件）。
+- 滚动：对 `flt-glass-pane` 派发 `WheelEvent`（deltaY），语义树坐标会同步更新。
 """.trimIndent()
 
     private const val SHIZUKU_DESC =
-        "用 Shizuku 以 shell 身份调试 Android App：结构化 UI 自动化（启动、控件树、按文字点击、滑动、输入、按键、通知、分享）以及截屏、跑 dumpsys/logcat/pm 等命令，比无线调试方便，无需连 adb。"
+        "用 Shizuku 以 shell 身份调试 Android App：结构化 UI 自动化（控件树、按文字点击、输入、按键、通知、分享）、跑 dumpsys/logcat/pm/am 等任意命令、截屏；不截图、不拉前台也能排查状态，比无线调试方便，无需连 adb。"
 
     private val SHIZUKU_BODY = """
-# 用 Shizuku 调试 Android App（截屏 / 界面树 / shell 命令）
+# 用 Shizuku 调试 Android App（控件树 / 日志 / shell 命令 / 截屏）
 
-这个 app 内置了 Shizuku 桥，能让你以 **shell（adb，uid 2000）** 身份在 Android 设备上执行命令、
-**截屏**、**导出界面控件树**，用来调试正在运行的 App。**比无线调试方便**——不需要用户连 adb、
-不需要 `adb connect`，直接调工具即可。
+这个 app 内置了 Shizuku 桥：让模型以 **shell（adb，uid 2000）** 身份在 Android 设备上执行命令、
+**导出界面控件树**、**读日志**、**截屏**，用来调试正在运行的 App。**比无线调试方便**——不需要用户
+连 adb、不需要 `adb connect`，直接调工具即可。
 
 ## 前置（每次先确认）
-1. 调 `shizuku_status()` 检查桥是否可用、app 是否已授权 Shizuku。
+1. 调 `shizuku_status()` 或 `android_status()` 检查桥是否可用、app 是否已授权 Shizuku。
 2. 若未授权，告诉用户：到 app **首页点「Shizuku」那一行**申请授权（以 shell 身份运行），
    授权后重试。**不要**让用户去连无线调试。
 3. 桥目录不存在时，提示用户在 app 终端里启动过一次容器（桥随 App 常驻，不用开 GUI）。
 
-## 通过 MCP 工具（推荐）
-- `shizuku_status()`：前置检查——桥目录 + 授权状态。
-- `shizuku_exec(cmd)`：以 shell 身份执行任意命令并返回输出。常用：
-  - `dumpsys activity top` — 当前前台 Activity / 栈顶
-  - `dumpsys window | grep mCurrentFocus` — 当前焦点窗口（判断哪个界面在前台）
-  - `dumpsys package <pkg>` — 查某应用的版本、权限、组件
-  - `logcat -d -t 200` — 最近 200 行日志（排查崩溃 / 报错）
-  - `pm list packages | grep <关键字>` — 查包名
-  - `am start -n <pkg>/<activity>` — 启动某界面（调试用）
-  - `settings get global <key>` / `settings put ...` — 查/改系统设置
-- `shizuku_screenshot()`：截取当前屏幕，返回容器内 PNG 路径（直接看界面长什么样）。
-- `shizuku_ui_dump()`：导出当前界面控件树 XML，返回容器内路径（精确拿每个控件的
-  文字 / 坐标 / resource-id，定位 UI 元素比看截图准）。
+## 先弄清一件事：调试不需要截图，也常常不需要拉前台
+Shizuku 给了 shell 权限，等同于 `adb shell` 能做的事。判断 App 状态优先用命令和控件树：
 
-## 结构化 UI 自动化（`codetool-android` MCP，优先）
-`codetool-android` 在同一个 Shizuku 授权之上提供更安全的固定动作，不需要自己拼 shell 命令；
-`shizuku_exec()` 仍保留给 dumpsys / logcat / pm 等任意命令。
+- **看前台 / 任务栈**：`android_current_app()`、`android_exec("dumpsys activity top")`、
+  `android_exec("dumpsys window | grep mCurrentFocus")`。
+- **看运行日志（崩溃 / 异常 / 网络失败）**：`android_logcat(package="com.example.app")`
+  或 `android_logcat(filter="Exception")`。应用在后台也能读，不需要切到前台。
+- **看界面结构（哪个按钮、什么 id、坐标）**：`android_ui_dump()` 默认返回结构化层级
+  （文字 / content-desc / resource-id / 坐标 / 可点击），比看截图准，也更省 token。
+- **查包 / 版本 / 权限 / 组件**：`android_exec("dumpsys package com.example.app")`。
+- **改设置 / 发广播 / 拉起界面**：`android_exec("settings get global adb_enabled")`、
+  `android_exec("am start -n pkg/.Activity")`。
+- **只有这些都不够**（渲染异常、白屏、样式错位、需要确认视觉效果）才 `android_screenshot()`
+  或 `shizuku_screenshot()`。
 
-- `android_status()` / `android_current_app()`：先确认授权与当前前台。
-- `android_launch(package, activity?)`：启动 App；`android_open_url(url)`：用系统应用打开 http(s)。
-- `android_ui_dump(include_xml?)`：导出控件树；默认只回路径，避免一次塞入巨大 XML。
-- `android_tap_text(text/resource_id/content_desc, contains?, index?)`：**优先用它**，
-  内部先 dump 再找控件中心点击，避免猜坐标。
-- `android_tap(x,y)` / `android_swipe(x1,y1,x2,y2,duration_ms?)`：找不到控件时才用坐标。
-- `android_type(text)`：向焦点输入 ASCII；中文 / emoji 会明确拒绝，需让用户手动输入。
-- `android_key(key)`：back / home / enter / recents / KEYCODE_* / 数字 keycode。
-- `android_screenshot()`：截屏到容器 `/tmp/codetool-screen.png`，返回路径。
-- `android_notifications(include_content?, limit?)`：默认只回包名；只有用户明确要求时才传
-  `include_content=true`，因为通知正文可能含隐私。
-- `android_share_text(text)`：调起系统分享面板。
-- `android_clipboard(action=get/set, text?)`：**best-effort**。Android 10+ 通常限制 shell
-  访问剪贴板，只有系统提供 `cmd clipboard` 时可用；失败会明确报错，不要假设读写成功。
-  需要可靠粘贴时让用户手动操作，或让用户在前台输入框里输入。
+## 三个入口（按需选）
+- `codetool-android` MCP（推荐）：结构化动作，不用拼 shell。
+  - `android_status` / `android_current_app` / `android_launch` / `android_open_url`
+  - `android_exec(command, timeout_ms?)`：任意 shell 命令（dumpsys / pm / am / settings / cmd）
+  - `android_logcat(lines?, package?, filter?)`：按包名或关键字读最近日志
+  - `android_ui_dump(include_xml?, package?, max_nodes?)`：结构化控件树；`include_xml=true` 才回原始 XML
+  - `android_tap_text(...)`：**优先用它**（内部先 dump 再点控件中心，避免猜坐标）
+  - `android_tap` / `android_swipe` / `android_type`（仅 ASCII）/ `android_key`
+  - `android_screenshot`（PNG 落盘，返回容器路径）
+  - `android_notifications`（默认只回包名）、`android_share_text`、`android_clipboard`（best-effort）
+- `codetool-browser` MCP 的 `shizuku_*`：同一套桥的原始入口（`shizuku_exec` / `shizuku_ui_dump` /
+  `shizuku_screenshot`）。需要与浏览器调试同一条链路时用它。
+- 容器内脚本 `/usr/local/bin/codetool-shizuku`：在终端里直接跑，便于复现问题。
 
-推荐顺序：`android_status` → `android_current_app` → `android_launch` → `android_ui_dump`
-→ `android_tap_text` → `android_type` / `android_key` → 再次 `android_ui_dump` 确认结果。
-
-## 典型调试流程
-shizuku_status → `shizuku_screenshot()` 看界面 → `shizuku_ui_dump()` 拿控件树定位元素 →
-`shizuku_exec("dumpsys activity top")` 确认前台 → `shizuku_exec("logcat -d -t 200")` 看日志 →
-定位问题。看截图用截图路径，查控件用 ui_dump 路径，都能在容器里直接 cat / 打开。
+## 推荐顺序
+`android_status` → `android_current_app`（或 `android_logcat`）→ `android_ui_dump`
+→ `android_tap_text` / `android_type` / `android_key` → 再 dump 一次确认变化。
+需要读文件 / 看系统状态时用 `android_exec`，不要先截图。
 
 ## 注意
 - 命令以 **shell（uid 2000）** 身份跑，权限等同 adb；**不能**访问需要 root 的东西。
-- 命令经 `sh -c` 执行，支持管道 / 重定向；内部 30s 超时，长命令会被掐断。
-- 截屏 / ui_dump 的输出文件写在共享目录，返回的容器路径可直接读。
+- 命令经 `sh -c` 执行，支持管道 / 重定向；默认 30s 超时，长命令会被掐断。
+- 控件树 / 截图文件写在共享目录，返回的容器路径可直接读；`include_xml=true` 时注意 XML 可能很大。
+- 不要用 adb / 无线调试替代：本机没有常驻 adb，Shizuku 已经给了同样的能力。
 """.trimIndent()
 
     private const val SYSTEM_DESC =
-        "终端里跑的是 rootfs 里的 Ubuntu 系统（由 tawcroot 模拟 chroot 运行，无 root 权限、原理类似 PRoot 的单进程版本）：可直接跑 ping / curl / apt / adb 等系统命令安装组件、做网络诊断。装通用工具先确认包里有没有，没有就用 apt 装（容器内 root 是模拟映射，不代表 Android 已 root），装完必须验证。需要新能力可从 skill 商店搜索安装 skill，推荐优先用腾讯 SkillHub（skillhub.cn），其它商店备用；装前必须安全审查。"
+        "终端里跑的是 rootfs 里的 Ubuntu 系统（由 tawcroot 模拟 chroot 运行，无 root 权限、原理类似 PRoot 的单进程版本）：可直接跑 ping / curl / apt / adb 等系统命令安装组件、做网络诊断；构建结束或内存紧张时可用 codetool-sys MCP 的 system_cleanup 查看/清理后台（Java 构建守护进程、无头 Chrome、临时静态站；3000 后端保留），任务收尾可用 notify_user 推通知。装通用工具先确认包里有没有，没有就用 apt 装（容器内 root 是模拟映射，不代表 Android 已 root），装完必须验证。需要新能力可从 skill 商店搜索安装 skill，推荐优先用腾讯 SkillHub（skillhub.cn），其它商店备用；装前必须安全审查。"
 
     private val SYSTEM_BODY = """
 # rootfs Ubuntu 系统环境（可直接调系统命令）
@@ -366,6 +380,22 @@ shizuku_status → `shizuku_screenshot()` 看界面 → `shizuku_ui_dump()` 拿�
   Android logcat 用 `shizuku_exec("logcat -d -t 200")`。
 - 日志 MCP 已移除；直接读上面两个路径即可，不需要再调 `codetool_log_*` 工具。
 - 日志可能含文件路径、命令输出等敏感信息，不要原样复述 token / 密钥。
+
+## 清理后台进程 / 任务通知（codetool-sys MCP，独立于浏览器）
+
+构建、浏览器调试、临时预览会留下占内存的进程。用户说卡/慢、构建刚结束、或内存吃紧时主动清理。
+这两个能力在独立的 **codetool-sys** server 里（与 codetool-browser 分开：没装 Chrome、
+或用户关掉浏览器 server 时仍然可用）：
+
+- `system_cleanup()`：**不带 confirm 只扫描/预演**，列出可清理项、保留项与内存占用
+  （Gradle/Kotlin 守护进程、无头 Chrome、临时静态站 python -m http.server 等）。
+- `system_cleanup(confirm=true)`：结束它们释放内存。
+- `notify_user(text, kind?)`：任务收尾时推一条手机通知（可选；事件驱动通知会自动兜底）。
+- 永远保留：监听 **3000** 的后端（App 还要用）、自己/父进程链，以及正在跑的构建
+  （检测到 Gradle wrapper / Kotlin 编译器客户端时不动 Java 守护进程，并在结果里报出客户端 pid）。
+- 不要用 `pkill -f gradle` / `pkill chrome` 这类模糊匹配：会误伤自己或正在跑的构建；
+  用上面的工具（只认明确特征、同 uid、跳过监听 3000 的进程）。
+- 杀掉 Gradle 守护进程后下一次构建会重新预热（慢一点），属正常。
 
 ## 在容器内自建 APK（codetool 项目，进阶）
 
@@ -611,17 +641,17 @@ sh gradlew :app:assembleDebug                  # Debug 包；release 加签名�
 
     fun ensureBuiltin(ctx: Context): Int {
         var n = 0
-        n += ensureOne(ctx, "codetool-browser", BUILTIN_DESC, BUILTIN_BODY, "target=gui")
-        n += ensureOne(ctx, "codetool-shizuku", SHIZUKU_DESC, SHIZUKU_BODY, "android_tap_text")
-        n += ensureOne(ctx, "codetool-system", SYSTEM_DESC, SYSTEM_BODY, "读取 CodeTool 自身日志")
+        n += ensureOne(ctx, "codetool-browser", BUILTIN_DESC, BUILTIN_BODY, "用户也能看到")
+        n += ensureOne(ctx, "codetool-shizuku", SHIZUKU_DESC, SHIZUKU_BODY, "android_exec")
+        n += ensureOne(ctx, "codetool-system", SYSTEM_DESC, SYSTEM_BODY, "codetool-sys")
         n += ensureOne(ctx, "gradle-mirror", GRADLE_MIRROR_DESC, GRADLE_MIRROR_BODY, "gradle 镜像")
         // 多文件内置包（assets/skills/，装前已按规范做安全审查：multi_search.py 的 base64
         // 仅解码 Bing 中转链接、请求目标全为公开搜索引擎；project_probe.py 纯文件探测无网络）
         n += ensureBuiltinPack(ctx, "multi-search-engine", "3.0.4")
-        n += ensureBuiltinPack(ctx, "dev-god", "1.2.4")
+        n += ensureBuiltinPack(ctx, "dev-god", "1.2.5")
         // app-debug-rules 是行为守则，必须在全新安装/清数据后也能自播种；
         // 之前只在 BUILTIN_IDS 里登记、没有 ensureBuiltinPack，导致新设备可能缺这个 skill。
-        n += ensureBuiltinPack(ctx, "app-debug-rules", "1.2.0")
+        n += ensureBuiltinPack(ctx, "app-debug-rules", "1.2.1")
         // dev-god（编程大神）与旧内置 codetool-dev 同为开发类 skill——冲突保留新的（用户定）：
         // 不再注册 codetool-dev，并清理已装旧包（幂等）。
         val oldDev = File(dir(ctx), "codetool-dev")

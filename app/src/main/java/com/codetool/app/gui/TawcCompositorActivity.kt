@@ -10,6 +10,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -94,6 +97,9 @@ open class TawcCompositorActivity : Activity() {
 
         /** GUI 最小化到后台时，通知栏返回入口的 id。 */
         private const val NOTIF_BACKGROUND = 2101
+
+        /** 最小化后台离屏渲染的刷新率（Hz）：保持 frame callback，但降低 CPU/发热。 */
+        private const val OFFSCREEN_REFRESH_HZ = 15
 
         @Volatile
         var instance: TawcCompositorActivity? = null
@@ -259,6 +265,74 @@ open class TawcCompositorActivity : Activity() {
         val chip: LinearLayout,
         val chipLabel: TextView,
     )
+
+    private class OffscreenOutput(val reader: ImageReader)
+
+    /** 每个标签最近一次有效 surface 尺寸（后台离屏输出与回前台恢复都要用）。 */
+    private val surfaceSizes = HashMap<String, Pair<Int, Int>>()
+
+    /**
+     * 后台离屏渲染：
+     * 合成器最小化到后台后 Android 会销毁 SurfaceView 的 surface；若直接把
+     * "surface destroyed" 告诉原生合成器，它失去输出、停止给 Wayland 客户端送
+     * frame callback → Chrome 冻结（rAF 停、CDP 点击不生效、截图超时）。
+     * 这里在 surfaceDestroyed 时把该标签的输出换成同尺寸 ImageReader 的离屏 Surface：
+     * 原生合成器继续渲染并送帧（镜像通过 listener 立即 close 释放，避免 BufferQueue 堵住），
+     * 后台降到低刷新率省电；回到前台 surfaceCreated 时再切回真实 SurfaceView。
+     */
+    private val offscreenOutputs = HashMap<String, OffscreenOutput>()
+    private var offscreenThread: HandlerThread? = null
+    /** Activity 是否处于前台 resumed；只有退到后台后的 surfaceDestroyed 才启用离屏输出。 */
+    private var activityResumed = false
+
+    private fun offscreenHandler(): Handler {
+        var t = offscreenThread
+        if (t == null || !t.isAlive) {
+            t = HandlerThread("tawc-offscreen").apply { start() }
+            offscreenThread = t
+        }
+        return Handler(t.looper)
+    }
+
+    private fun startOffscreenOutput(id: String, width: Int, height: Int): android.view.Surface? {
+        closeOffscreenOutput(id)
+        return try {
+            // maxImages=2：一块在渲染、一块待消费；listener 每次 takeLatest 并 close，
+            // 保证生产端 eglSwapBuffers 不会因队列满被永久阻塞。
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            reader.setOnImageAvailableListener({ r ->
+                try {
+                    r.acquireLatestImage()?.close()
+                } catch (_: Throwable) {
+                }
+            }, offscreenHandler())
+            offscreenOutputs[id] = OffscreenOutput(reader)
+            reader.surface
+        } catch (e: Throwable) {
+            FileLog.e(this, TAG, "offscreen output create failed $id ${width}x$height: ${e.message}", e)
+            null
+        }
+    }
+
+    private fun closeOffscreenOutput(id: String) {
+        val o = offscreenOutputs.remove(id) ?: return
+        runCatching { o.reader.setOnImageAvailableListener(null, null) }
+        runCatching { o.reader.close() }
+    }
+
+    private fun closeAllOffscreenOutputs() {
+        for (id in offscreenOutputs.keys.toList()) closeOffscreenOutput(id)
+        offscreenThread?.let { runCatching { it.quitSafely() } }
+        offscreenThread = null
+    }
+
+    private fun restoreRefreshRate() {
+        val hz = runCatching {
+            @Suppress("DEPRECATION")
+            (windowManager.defaultDisplay.refreshRate.roundToInt()).coerceAtLeast(30)
+        }.getOrDefault(60)
+        runCatching { NativeBridge.nativeSetOutputRefreshRate(hz) }
+    }
 
     private data class KeyDef(val label: String, val keycode: Int, val toggle: Boolean)
 
@@ -1570,7 +1644,10 @@ open class TawcCompositorActivity : Activity() {
         if (hasFocus) applyFullscreenState(railMode != RailMode.DOCKED)
         if (compositorStarted) {
             selectedId?.let { id ->
-                runCatching { NativeBridge.nativeOnActivityFocusChanged(id, hasFocus) }
+                // 最小化到后台做离屏渲染时，不能把焦点置 false——合成器只渲染焦点宿主，
+                // 置 false 后即使 surface 换成了离屏输出也不会再出帧，Chrome 仍会冻结。
+                val keepFocus = hasFocus || !activityResumed
+                runCatching { NativeBridge.nativeOnActivityFocusChanged(id, keepFocus) }
             }
         }
         // 焦点变化时刷新指针捕获：窗口刚拿到焦点才能成功请求 capture；失焦时
@@ -1689,7 +1766,11 @@ open class TawcCompositorActivity : Activity() {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 if (!compositorStarted) return
                 val frame = holder.surfaceFrame
+                surfaceSizes[id] = frame.width() to frame.height()
+                val hadOffscreen = offscreenOutputs.containsKey(id)
+                closeOffscreenOutput(id)
                 runCatching {
+                    if (hadOffscreen) NativeBridge.nativeOnActivitySurfaceDestroyed(id)
                     NativeBridge.nativeRegisterActivitySurface(
                         id, holder.surface, frame.width(), frame.height()
                     )
@@ -1697,14 +1778,44 @@ open class TawcCompositorActivity : Activity() {
                 }.onFailure {
                     FileLog.e(this@TawcCompositorActivity, TAG, "register surface $id failed: ${it.message}", it)
                 }
+                // 回前台恢复正常刷新率
+                restoreRefreshRate()
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 if (!compositorStarted) return
+                surfaceSizes[id] = width to height
                 runCatching { NativeBridge.nativeOnActivitySurfaceChanged(id, width, height) }
             }
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                // Activity 真正销毁/旋转时不做离屏（必须解绑 surface）；
+                // 仅最小化到后台（surface 被系统销毁但页面还活着）时切到离屏输出。
+                val keepAlive = !activityResumed && !isFinishing && !isDestroyed && !isChangingConfigurations
+                val size = surfaceSizes[id]
+                if (keepAlive && size != null && size.first > 0 && size.second > 0) {
+                    val off = startOffscreenOutput(id, size.first, size.second)
+                    if (off != null) {
+                        runCatching {
+                            NativeBridge.nativeOnActivitySurfaceDestroyed(id)
+                            NativeBridge.nativeRegisterActivitySurface(
+                                id, off, size.first, size.second
+                            )
+                        }.onFailure {
+                            FileLog.e(this@TawcCompositorActivity, TAG, "offscreen register $id failed: ${it.message}", it)
+                        }
+                        // 合成器只渲染焦点宿主：后台离屏期间保持选中宿主有焦点，
+                        // 否则即使换了离屏输出也不会送帧。
+                        selectedId?.let { sid ->
+                            runCatching { NativeBridge.nativeOnActivityFocusChanged(sid, true) }
+                        }
+                        // 后台降到 15Hz：继续送 frame callback 但降低 CPU/耗电
+                        runCatching { NativeBridge.nativeSetOutputRefreshRate(OFFSCREEN_REFRESH_HZ) }
+                        FileLog.i(this@TawcCompositorActivity, TAG, "surface -> offscreen $id ${size.first}x${size.second}")
+                        return
+                    }
+                }
+                closeOffscreenOutput(id)
                 runCatching { NativeBridge.nativeOnActivitySurfaceDestroyed(id) }
             }
         })
@@ -1757,6 +1868,8 @@ open class TawcCompositorActivity : Activity() {
 
     fun onWindowFinished(id: String) {
         val tab = tabs.remove(id) ?: return
+        closeOffscreenOutput(id)
+        surfaceSizes.remove(id)
         runCatching { NativeBridge.nativeOnActivitySurfaceDestroyed(id) }
         runCatching { NativeBridge.nativeOnActivityDestroyed(id) }
         runCatching { NativeBridge.unregisterHost(id) }
@@ -2603,8 +2716,19 @@ open class TawcCompositorActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
+        if (compositorStarted) {
+            // 从后台/通知/最近任务回到页面：恢复前台刷新率与当前标签焦点。
+            restoreRefreshRate()
+            selectedId?.let { runCatching { NativeBridge.nativeOnActivityFocusChanged(it, true) } }
+        }
         // 从通知 / 最近任务回到页面时，收起后台入口。
         cancelBackgroundNotification()
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
     }
 
     override fun onBackPressed() {
@@ -2765,6 +2889,8 @@ open class TawcCompositorActivity : Activity() {
         // 合成器 GUI 销毁不影响浏览器后台可用（这正是本次解耦的目的）。
         detachCursorWindow()
         detachStatusWindow()
+        closeAllOffscreenOutputs()
+        surfaceSizes.clear()
         if (DesktopApps.outputObserver != null) DesktopApps.outputObserver = null
         if (!isChangingConfigurations) {
             if (compositorStarted) {

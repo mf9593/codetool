@@ -76,6 +76,12 @@ class MainActivity : AppCompatActivity() {
     /** 当前页位置（用于键盘切换按钮的显隐）。 */
     private var currentPage = 0
 
+    /** Activity 是否处于 resumed（配合 currentPage 判断「正看着终端」）。 */
+    private var resumed = false
+
+    /** 通知点进来待切到终端页（冷启动/热恢复都走这里，切页要等 ViewPager 就绪）。 */
+    private var pendingOpenTerminal = false
+
     private lateinit var toolbarView: com.google.android.material.appbar.MaterialToolbar
     private val burnInHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var titleIconsVisible = true
@@ -153,6 +159,15 @@ class MainActivity : AppCompatActivity() {
         /** 上次所在首页 tab 页码（内存变量，进程存活期间有效）。
          *  返回桌面通知栏还在=进程没死=恢复到该页；完全退出/杀进程=归零=回首页。 */
         private var lastPage = 0
+
+        /** 通知点进来时带的 extra：直接切到终端页。 */
+        const val EXTRA_OPEN_TERMINAL = "open_terminal"
+
+        /** 用户此刻是否正看着终端页（App 前台 + 当前页=终端）。
+         *  AI 任务完成通知据此跳过：正盯着终端就不用再弹一条。 */
+        @Volatile
+        var terminalVisible = false
+            private set
     }
 
     /** 模型定时切换：前台边界自检 + 防误触重启提示弹窗。 */
@@ -170,6 +185,8 @@ class MainActivity : AppCompatActivity() {
         // 崩溃页自检：仅 debug 构建 + 显式 extra 才触发，正常使用永不命中。
         // 用法：adb shell am start -n com.codetool.app/.MainActivity --ez codetool_debug_crash true
         val isDebug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        // AI 任务完成通知点进来：记下待切终端页（真正切页放到 onResume，ViewPager 就绪后）
+        pendingOpenTerminal = intent?.getBooleanExtra(EXTRA_OPEN_TERMINAL, false) == true
         if (isDebug && intent?.getBooleanExtra("codetool_debug_crash", false) == true) {
             throw IllegalStateException("崩溃页自检（debug 构建专用，验证防闪退机制）")
         }
@@ -229,6 +246,7 @@ class MainActivity : AppCompatActivity() {
         viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 currentPage = position
+                updateTerminalVisible()
                 bottomNav.menu.getItem(position).isChecked = true
                 supportActionBar?.title = titles[position]
                 // 记录当前页到内存变量：仅进程存活期间有效
@@ -321,6 +339,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        updateTerminalVisible()
+        // 通知点进来：切到终端页（冷启动也要，post 到 ViewPager 就绪后）
+        if (pendingOpenTerminal) {
+            pendingOpenTerminal = false
+            viewPager.post { switchToTerminal() }
+        }
         startBurnInProtection()
         // 冷启动 / 热恢复兜底：默认首页不该弹输入法。
         // ViewPager 预加载的 TerminalFragment 会在稍后异步 requestFocus 弹 IME，
@@ -352,6 +377,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        resumed = false
+        terminalVisible = false
         stopBurnInProtection()
         scheduleHandler.removeCallbacksAndMessages(null)
         hideImeRunnable1?.let { window.decorView.removeCallbacks(it) }
@@ -1242,6 +1269,22 @@ class MainActivity : AppCompatActivity() {
         viewPager.currentItem = 1
         bottomNav.menu.getItem(1).isChecked = true
         supportActionBar?.title = titles[1]
+        updateTerminalVisible()
+    }
+
+    /** 刷新「用户正看着终端」标记：AI 任务完成通知据此避免打扰。 */
+    private fun updateTerminalVisible() {
+        terminalVisible = resumed && currentPage == 1
+    }
+
+    /** 已在前台时点通知（singleTop/CLEAR_TOP 复用实例）走这里。 */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_TERMINAL, false)) {
+            pendingOpenTerminal = false
+            viewPager.post { switchToTerminal() }
+        }
     }
 
     private inner class PagerAdapter(activity: FragmentActivity) : FragmentStateAdapter(activity) {

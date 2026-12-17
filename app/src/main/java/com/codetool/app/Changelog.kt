@@ -16,6 +16,23 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            version = "2.1.1",
+            date = "2026-12-17",
+            items = listOf(
+                "合成器最小化/切到后台后 GUI 浏览器（Chrome 调试 CDP 9223）不再冻结：后台销毁 SurfaceView surface 时改用同尺寸 ImageReader 离屏 Surface 顶替输出并保持选中宿主焦点，原生合成器继续给 Wayland 客户端送帧；回到前台自动切回真实 surface 并恢复正常刷新率。实测最小化状态下 rAF 正常（约 60fps）、CDP 点击生效、browser_screenshot(target=gui) 可截图（含 Flutter CanvasKit 页面）。",
+                "新增「任务完成通知」：opencode 每轮任务结束（包括继续聊天的多轮会话）自动发手机通知，点击直接回到终端页；正在看终端页时不打扰。开关在 工具 → AI 模型 顶部，可随时关闭（关闭后容器请求直接丢弃），失败也会通知。",
+                "任务完成通知支持「模型主动总结」：MCP 新增 notify_user，模型收尾时可写 1-2 句更贴切的总结；与事件驱动通知按项目合并成同一条（不弹两条，模型文案优先、失败信息优先），不调用也有保底通知。AI 模型页新增「发一条测试通知」，装完可直接验证通知权限与样式。",
+                "MCP 调试能力完善：工具 → MCP 的 codetool-android 新增 android_exec（任意 shell：dumpsys / pm / am / settings / cmd）与 android_logcat（按包名或关键字读日志）；android_ui_dump 默认返回结构化控件树（文字 / content-desc / resource-id / 坐标 / 可点击，可按包名过滤、可限制节点数），不再只给文件路径。MCP 说明与内置 codetool-shizuku skill 明确「调试不必截图、也不必把应用拉到前台」：先看 dumpsys / 日志 / 控件树，截图只用于渲染或样式问题。",
+                "MCP 新增后台进程清理（system_cleanup）：不带 confirm 时扫描并预演，列出容器内构建残留的 Gradle/Kotlin 守护进程、无头 Chrome、临时静态站的内存占用；confirm=true 才结束它们释放内存。永远保留监听 3000 的后端与正在进行的构建，只处理明确特征且同 uid 的进程。",
+                "MCP 拆分出独立 server「codetool-sys」：后台进程清理（system_cleanup）与任务完成通知（notify_user）从 codetool-browser 移出，不依赖浏览器——没装 Chrome 或关掉浏览器 server 时这两个能力仍可用；工具页 MCP 列表会多一个内置项（默认开启）。",
+                "MCP 修复与补全：model_schedule_set 支持 \"true\"/\"false\" 字符串（之前 \"false\" 会被当成开启）；notify_user 在共享目录未挂载时明确报错，不再静默写进假目录；shizuku_ui_dump 改为返回结构化控件树（与 android_ui_dump 一致，支持 package / max_nodes / include_xml）；shizuku_exec 支持 timeout_ms（长命令）。",
+                "无头 Chrome 截图支持 Flutter CanvasKit 等 WebGL 画布：去掉 --disable-gpu、改用 ANGLE + SwiftShader 软件渲染；browser_screenshot 在 9222 已打开时直接截当前页面（保留登录态，可传 tab），传 url 时用 --virtual-time-budget 等首屏渲染（新增 wait_ms，默认 8000ms）。内置 codetool-browser skill 补充 Flutter 页面自动化方法：启用语义树（placeholder.click）、CDP 点击/Input.insertText 输入、合成 WheelEvent 滚动。",
+                "浏览器调试分工明确化：browser_open 默认走后台无头 Chrome（9222）——模型单方面干活（截图看 UI + 点击/输入操作 UI）全部用无头，不用开合成器、不受 surface 超时影响；只有需要用户也能看到/一起看（确认界面、人工填验证码、演示）才传 target=gui。桌面 Chrome 与「Chrome 调试」也统一为 SwiftShader 软件 WebGL（去掉 --disable-gpu/--disable-gpu-compositing），Flutter/CanvasKit 页面在可见 Chrome 里也能正常渲染。",
+                "终端快捷键 ^X N（新建会话）/ ^X Q（退出）/ ^X W（关闭标签页）改为二次确认，避免误触切走或中断正在运行的任务；说明弹窗同步标注。",
+                "内置 skill 更新：app-debug-rules 1.2.1、dev-god 1.2.5（Gradle 统一用 sh gradlew，适配 FUSE 无执行位）；codetool-browser 补充 GUI/无头分工与最小化后台可操作说明。",
+            ),
+        ),
+        Entry(
             version = "2.1.0",
             date = "2026-12-10",
             items = listOf(

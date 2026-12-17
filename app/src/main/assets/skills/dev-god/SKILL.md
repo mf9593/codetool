@@ -4,7 +4,7 @@ description: "编程大神：面向复杂真实项目的高阶全栈编程助手
 metadata:
   slug: "dev-god"
   displayName: "编程大神"
-  version: "1.2.4"
+  version: "1.2.5"
   summary: "复杂项目接管、疑难修复与可验证工程交付"
 ---
 

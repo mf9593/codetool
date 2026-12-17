@@ -86,6 +86,8 @@ object NativeBridge {
     )
 
     external fun nativeSetOutputScale(scale: Float)
+    /** 设置输出刷新率（Hz）；后台离屏渲染时降到低刷新率省电，回前台恢复。 */
+    external fun nativeSetOutputRefreshRate(rate: Int)
     external fun nativeSetXwaylandEnabled(enabled: Boolean)
     external fun nativeSetTintBuffersByType(enabled: Boolean)
     external fun nativeSetCompositorHold(hold: Boolean)

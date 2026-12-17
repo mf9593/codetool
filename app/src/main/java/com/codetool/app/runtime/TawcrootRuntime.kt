@@ -163,6 +163,8 @@ class TawcrootRuntime private constructor(private val context: Context) {
             File(share, "browser").mkdirs()
             // Shizuku 桥挂载点（真实目录由 ShizukuBridge 在 Android 侧 dataDir/share 下创建）
             File(share, "shizuku").mkdirs()
+            // AI 任务完成通知请求目录（真实目录由 NotifyBridge 在 Android 侧 dataDir/share 下创建）
+            File(share, "notify/requests").mkdirs()
             // 应用日志镜像目录（Android 侧 dataDir/share/logs），容器内模型可直接读
             File(share, "logs").mkdirs()
             File(shareDir(), "logs/crash").mkdirs()
@@ -244,6 +246,19 @@ class TawcrootRuntime private constructor(private val context: Context) {
                 mcp.setExecutable(true, false)
             }
 
+            // 注入 codetool-sys-mcp：后台进程清理 + 任务通知的独立 stdio server。
+            // 与浏览器 server 分开：没装 Chrome、关掉浏览器 server 时这两个能力仍可用。
+            // 单一来源 assets/scripts/codetool-sys-mcp.py，内容变化自动覆盖。
+            val sysMcp = File(rootfsDir, "usr/local/bin/codetool-sys-mcp")
+            val sysMcpScript = runCatching {
+                context.assets.open("scripts/codetool-sys-mcp.py").bufferedReader().use { it.readText() }
+            }.getOrNull()
+            if (sysMcpScript != null && (!sysMcp.exists() || sysMcp.readText() != sysMcpScript)) {
+                sysMcp.parentFile?.mkdirs()
+                sysMcp.writeText(sysMcpScript)
+                sysMcp.setExecutable(true, false)
+            }
+
             // 注入 codetool-android-mcp：结构化 Android UI 自动化的 stdio server。
             // 底层复用 codetool-shizuku，不重复实现 Shizuku 文件桥。
             val androidMcp = File(rootfsDir, "usr/local/bin/codetool-android-mcp")
@@ -313,6 +328,18 @@ class TawcrootRuntime private constructor(private val context: Context) {
                 gpuTest.parentFile?.mkdirs()
                 gpuTest.writeText(gpuTestScript)
                 gpuTest.setExecutable(true, false)
+            }
+
+            // 注入 opencode 任务完成通知插件：opencode 每轮执行结束写
+            // /usr/share/tawc/notify/requests/，App 侧 NotifyBridge 转成手机通知。
+            // 单一来源 assets/scripts/opencode-notify.ts；内容变化自动覆盖（opencode 会热加载）。
+            val ocNotify = File(rootfsDir, "root/.config/opencode/plugins/codetool-notify.ts")
+            val ocNotifyScript = runCatching {
+                context.assets.open("scripts/opencode-notify.ts").bufferedReader().use { it.readText() }
+            }.getOrNull()
+            if (ocNotifyScript != null && (!ocNotify.exists() || ocNotify.readText() != ocNotifyScript)) {
+                ocNotify.parentFile?.mkdirs()
+                ocNotify.writeText(ocNotifyScript)
             }
 
             // 模型能力「默认就绪」：容器一启动就把内置 skill 与 MCP server 写进 CLI

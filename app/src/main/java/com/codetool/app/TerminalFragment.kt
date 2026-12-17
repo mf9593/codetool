@@ -690,6 +690,36 @@ class TerminalFragment : Fragment() {
             .show()
     }
 
+    /** 新建会话（^X N）二次确认：误触会把当前对话切到新会话（原会话仍在列表里）。 */
+    private fun confirmNewSession() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("新建会话？")
+            .setMessage("将向 CLI 发送新建会话指令（Ctrl+X 然后 N）。当前会话会保留在会话列表，可切回。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("新建") { _, _ -> sendAiCommand('n') }
+            .show()
+    }
+
+    /** 退出 AI 工具（^X Q）二次确认：正在运行的任务 / 正在输出的回答会中断。 */
+    private fun confirmQuitAi() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("退出 AI 工具？")
+            .setMessage("将向 CLI 发送退出指令（Ctrl+X 然后 Q）。正在运行的任务和正在输出的回答会中断。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("退出") { _, _ -> sendAiCommand('q') }
+            .show()
+    }
+
+    /** 关闭当前 AI 标签页（^X W）二次确认：标签页里的会话会关闭。 */
+    private fun confirmCloseAiTab() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("关闭当前标签页？")
+            .setMessage("将向 CLI 发送关闭标签页指令（Ctrl+X 然后 W）。该标签页的会话会关闭，可在会话列表重新打开。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("关闭") { _, _ -> sendAiCommand('w') }
+            .show()
+    }
+
     private fun confirmCloseTab(index: Int) {
         val tab = TerminalTabs.tabs.getOrNull(index) ?: return
         if (TerminalTabs.tabs.size <= 1) {
@@ -866,16 +896,16 @@ class TerminalFragment : Fragment() {
             "CTRL_P" -> "打开设置（CLI）\n^P"
             "AI_MODELS" -> "Switch model（切换模型）\nCtrl+X 然后 M"
             "AI_SESSIONS" -> "Switch session（切换会话）\nCtrl+X 然后 L"
-            "AI_NEW" -> "New session（新建会话）\nCtrl+X 然后 N"
+            "AI_NEW" -> "New session（新建会话，二次确认）\nCtrl+X 然后 N"
             "AI_QUEUE" -> "Queue prompt（排队发送提示，稍后处理）\nCtrl+X 然后 Enter"
             "AI_COMPACT" -> "压缩会话\nCtrl+X 然后 C"
             "AI_UNDO" -> "撤销上一条消息\nCtrl+X 然后 U"
-            "AI_QUIT" -> "退出\nCtrl+X 然后 Q"
+            "AI_QUIT" -> "退出（二次确认）\nCtrl+X 然后 Q"
             "AI_AGENT" -> "选择 Agent\nCtrl+X 然后 A"
             "AI_VARIANTS" -> "切换思考程度（variants 档位）\n点击输入 /variants"
             "AI_JUMPMSG" -> "跳转到消息\nCtrl+X 然后 G"
             "AI_IMAGE" -> "选择图片插入 AI 输入框\n保存到当前 AI 项目根目录，并插入 @文件名"
-            "AI_CLOSETAB" -> "关闭当前标签页\nCtrl+X 然后 W"
+            "AI_CLOSETAB" -> "关闭当前标签页（二次确认）\nCtrl+X 然后 W"
             "AI_RENAME" -> "重命名当前会话\nCtrl+R"
             else -> null
         }
@@ -1010,8 +1040,9 @@ class TerminalFragment : Fragment() {
         // 面板二：opencode/mimo 命令面板。显示字母统一大写（发送逻辑仍用小写，避免 ^X+大写失效）。
         // 排序：@ $ 最前（不要尾部）→ ^P ^R（两个字符键）→ ^X 双组合键（M L C ↵ …）。
         // ^X ↵（Ctrl+X+回车）放第一行最右；^X N 顺延到第二行首位。
-        // ^X 组合：M=Switch model L=Switch session N=New session ↵=Queue prompt C=压缩会话
-        // U=撤销上一条 Q=退出 A=选择 Agent B=切换侧边栏 G=跳转到消息 X=选图插入 @引用 W=关闭当前标签页；
+        // ^X 组合：M=Switch model L=Switch session N=新建会话（二次确认）↵=Queue prompt
+        // C=压缩会话（二次确认）U=撤销上一条（二次确认）Q=退出（二次确认）A=选择 Agent
+        // G=跳转到消息 X=选图插入 @引用 W=关闭当前标签页（二次确认）；
         // ^P=Open settings ^R=重命名会话。（^O 在 mimo 用不了且 opencode 低频，已移除）
         val row3 = listOf(
             Triple("AT", "@", 0), Triple("DOLLAR", "\$", 0),
@@ -1062,16 +1093,16 @@ class TerminalFragment : Fragment() {
             "FN" -> { fnActive = !fnActive; btn.setCardBackgroundColor(color(fnActive)) }
             "AI_MODELS" -> sendAiCommand('m')   // ^X 然后 m = Switch model
             "AI_SESSIONS" -> sendAiCommand('l') // ^X 然后 l = Switch session
-            "AI_NEW" -> sendAiCommand('n')      // ^X 然后 n = New session
+            "AI_NEW" -> confirmNewSession()     // ^X 然后 n = New session（防误触切走当前对话）
             "AI_QUEUE" -> sendAiCommand('\r')   // ^X 然后 Enter = Queue prompt（排队发送）
             "AI_COMPACT" -> confirmCompact()   // ^X 然后 c = 压缩会话（误触代价高，二次确认）
             "AI_UNDO" -> confirmUndo()   // ^X 然后 u = 撤销上一条消息（误触代价高，二次确认）
-            "AI_QUIT" -> sendAiCommand('q')     // ^X 然后 q = 退出
+            "AI_QUIT" -> confirmQuitAi()        // ^X 然后 q = 退出（正在跑的任务会中断）
             "AI_AGENT" -> sendAiCommand('a')    // ^X 然后 a = 选择 Agent
             "AI_VARIANTS" -> sendAiText("/variants") // 直接输入 /variants 到 AI 输入框（mimo 切思考档位）
             "AI_JUMPMSG" -> sendAiCommand('g')  // ^X 然后 g = 跳转到消息
             "AI_IMAGE" -> aiImagePicker.launch("image/*") // 选图 → 插入 @引用
-            "AI_CLOSETAB" -> sendAiCommand('w') // ^X 然后 w = 关闭当前标签页
+            "AI_CLOSETAB" -> confirmCloseAiTab() // ^X 然后 w = 关闭当前标签页
             "AI_RENAME" -> { if (sendShortcutBytes("CTRL_R")) vibrateKey(false) } // Ctrl+R = 重命名会话
             else -> {
                 if (sendShortcutBytes(tag)) vibrateKey(false)

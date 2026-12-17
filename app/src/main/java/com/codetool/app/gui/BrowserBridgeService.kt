@@ -191,11 +191,17 @@ class BrowserBridgeService : Service() {
         val quoted = "'" + url.replace("'", "'\\''") + "'"
         // --no-first-run 关键：Chrome 首启会弹「服务条款」向导并阻塞 CDP 初始化（实测 9222 起不来）。
         // --headless=new：无头模式，不出窗口，纯后台渲染 + CDP。
+        // 不要加 --disable-gpu：Flutter(CanvasKit) 等 WebGL 画布在 --disable-gpu 下
+        // captureScreenshot 截出来是空白；用 ANGLE+SwiftShader 软件 WebGL 才能截到画布。
+        // 注意：不能用 DesktopApps.launchLine(app)——桌面版 chrome 的默认参数带
+        // --disable-gpu --disable-gpu-compositing，会把无头实例的 WebGL（Flutter
+        // CanvasKit）也一起关掉，CDP 截图就变成白屏。这里直接用 app.cmd + 无头专用参数。
         val cdpArgs = "--no-first-run --no-default-browser-check --headless=new " +
-            "--disable-gpu --no-sandbox " +
+            "--enable-unsafe-swiftshader --use-angle=swiftshader --ignore-gpu-blocklist " +
+            "--no-sandbox --disable-dev-shm-usage " +
             "--remote-debugging-port=9222 --remote-allow-origins='*' " +
             "--user-data-dir=/root/.config/codetool-chrome-headless"
-        val cmd = DesktopApps.envPrefix(ctx) + DesktopApps.launchLine(app) + " " + cdpArgs + " " + quoted
+        val cmd = DesktopApps.envPrefix(ctx) + app.cmd + " " + cdpArgs + " " + quoted
         DesktopApps.runScript(ctx, "BrowserHeadless", cmd)
         respond(true, "已在后台无头浏览器打开：$url（CDP http://127.0.0.1:9222，无需 GUI）")
     }
