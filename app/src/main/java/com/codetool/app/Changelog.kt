@@ -16,6 +16,13 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            version = "2.1.3",
+            date = "2026-12-21",
+            items = listOf(
+                "修复模型编辑弹窗「自定义请求头」输入框：默认单行高度与其它输入框一致、文字垂直居中，输入换行后自动扩展高度（最多约 6 行，超出可滚动），不再占一大块空白区域。",
+            ),
+        ),
+        Entry(
             version = "2.1.2",
             date = "2026-12-21",
             items = listOf(
