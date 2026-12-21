@@ -176,6 +176,9 @@ object AiModelManager {
         // xhigh/max）。同步到 opencode 顶层 model#档位 + capabilities.reasoning.effort 支持集合，
         // 以及 mimo provider.<id>.models.<id>.variants（据此建可切档位）。
         var reasoningEffort: String = "",
+        // 自定义请求头（可选，默认空）：每行一个 `Name: Value`，如 `APP-Code: APP-xxxx`。
+        // 仅对当前模型生效：测试连接 / 获取模型 / 同步到 CLI 都按模型写入，不影响同服务商其他模型。
+        var customHeaders: String = "",
     ) {
         fun toJson() = JSONObject()
             .put("name", name).put("provider", provider).put("modelId", modelId)
@@ -186,6 +189,7 @@ object AiModelManager {
             .put("supportsToolCall", supportsToolCall).put("supportsReasoning", supportsReasoning)
             .put("supportsImage", supportsImage).put("supportsTemperature", supportsTemperature)
             .put("reasoningEffort", reasoningEffort)
+            .put("customHeaders", customHeaders)
 
         companion object {
             fun fromJson(o: JSONObject) = Model(
@@ -205,6 +209,7 @@ object AiModelManager {
                 supportsImage = o.optBoolean("supportsImage", true),
                 supportsTemperature = o.optBoolean("supportsTemperature", true),
                 reasoningEffort = o.optString("reasoningEffort", ""),
+                customHeaders = o.optString("customHeaders", ""),
             )
 
             /**
@@ -453,12 +458,27 @@ object AiModelManager {
                 val p = if (slash > 0) noVar.substring(0, slash) else ""
                 val mid = if (slash > 0) noVar.substring(slash + 1) else noVar
                 // V2：连接信息在 providers.<p>.settings（baseURL/apiKey），不是 V1 的 env/provider.options
-                val pSettings = cfg.optJSONObject("providers")?.optJSONObject(p)?.optJSONObject("settings")
+                val pObj = cfg.optJSONObject("providers")?.optJSONObject(p)
+                val pSettings = pObj?.optJSONObject("settings")
                 val key = pSettings?.optString("apiKey", "").orEmpty()
+                // 同步导入自定义请求头：provider 级 + 模型级（模型级优先）
+                val hdrMap = LinkedHashMap<String, String>()
+                fun mergeHeaders(o: JSONObject?) {
+                    if (o == null) return
+                    val keys = o.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = o.optString(k, "")
+                        if (k.isNotBlank() && v.isNotBlank()) hdrMap[k.trim()] = v.trim()
+                    }
+                }
+                mergeHeaders(pObj?.optJSONObject("headers"))
+                mergeHeaders(pObj?.optJSONObject("models")?.optJSONObject(mid)?.optJSONObject("headers"))
                 list.add(Model(
                     name = noVar, provider = p, modelId = mid, apiKey = key,
                     baseUrl = pSettings?.optString("baseURL", "").orEmpty(),
                     target = "opencode", current = true,
+                    customHeaders = hdrMap.entries.joinToString("\n") { "${it.key}: ${it.value}" },
                 ))
                 added++
             }
@@ -609,6 +629,13 @@ object AiModelManager {
                             "output", if (mm.maxOutputLength > 0) mm.maxOutputLength else 65536
                         ))
                         // 不硬编码 cost=0：与 opencode 一致，假定价数据无意义（mimo 靠 registry 而非 cost 识别模型）。
+                        // 自定义请求头只写在当前模型声明上（provider.<id>.models.<id>.headers），不影响同服务商其他模型。
+                        val hdrs = parseCustomHeaders(mm.customHeaders)
+                        if (hdrs.isNotEmpty()) {
+                            val h = JSONObject()
+                            hdrs.forEach { (k, v) -> h.put(k, v) }
+                            decl.put("headers", h)
+                        }
                         modelsMap.put(mm.modelId, decl)
                     }
                     p.put("models", modelsMap)
@@ -752,6 +779,14 @@ object AiModelManager {
         limit.put("context", if (mm.contextLength > 0) mm.contextLength else 262144)
         limit.put("output", if (mm.maxOutputLength > 0) mm.maxOutputLength else 65536)
         decl.put("limit", limit)
+        // 自定义请求头：opencode V2 支持模型级 providers.<p>.models.<m>.headers，
+        // 只随当前模型发送，不会影响同服务商的其他模型（已用本地 mock 服务实测）。
+        val hdrs = parseCustomHeaders(mm.customHeaders)
+        if (hdrs.isNotEmpty()) {
+            val h = JSONObject()
+            hdrs.forEach { (k, v) -> h.put(k, v) }
+            decl.put("headers", h)
+        }
         return decl
     }
 
@@ -951,6 +986,35 @@ object AiModelManager {
     private data class HttpResult(val code: Int, val body: String)
 
     /**
+     * 解析「自定义请求头」文本框：每行一个 `Name: Value`（也兼容 `Name=Value`），
+     * 忽略空行与 `#` 注释。Header 名按 RFC 7230 token 校验，非法行跳过；值去掉首尾空白。
+     * 返回按输入顺序排列的 LinkedHashMap（空则返回空 map，表示不使用自定义请求头）。
+     */
+    fun parseCustomHeaders(raw: String): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (line0 in raw.lines()) {
+            val line = line0.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val ci = line.indexOf(':')
+            val ei = line.indexOf('=')
+            val idx = when {
+                ci < 0 -> ei
+                ei < 0 -> ci
+                else -> minOf(ci, ei)
+            }
+            if (idx <= 0) continue
+            val name = line.substring(0, idx).trim()
+            val value = line.substring(idx + 1).trim()
+            if (name.isEmpty() || name.length > 128 || value.length > 4096) continue
+            if (!HEADER_NAME_RE.matches(name)) continue
+            out[name] = value
+        }
+        return out
+    }
+
+    private val HEADER_NAME_RE = Regex("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+
+    /**
      * 是否走 Anthropic 原生协议（x-api-key + anthropic-version，聊天 /messages）。
      * 不能只看 Base URL：自定义 Anthropic 兼容代理的 host 不是 anthropic.com，
      * 所以 provider id 含 anthropic 也认。OpenRouter 等 OpenAI 兼容网关不受影响。
@@ -970,6 +1034,7 @@ object AiModelManager {
         key: String,
         body: String?,
         anthropic: Boolean = false,
+        customHeaders: String = "",
     ): HttpResult {
         val c = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = method
@@ -987,6 +1052,10 @@ object AiModelManager {
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
+            }
+            // 模型级自定义请求头（如 APP-Code）；放在协议默认头之后，可按需覆盖。
+            parseCustomHeaders(customHeaders).forEach { (k, v) -> runCatching { setRequestProperty(k, v) } }
+            if (body != null) {
                 outputStream.use { it.write(body.toByteArray()) }
             }
         }
@@ -1061,7 +1130,7 @@ object AiModelManager {
             return FetchResult(emptyList(), "API 地址需以 http(s):// 开头")
         val anthropic = isAnthropic(m)
         val modelsUrl = "$base/models"
-        val r = runCatching { http(modelsUrl, "GET", m.apiKey, null, anthropic) }.getOrElse { e ->
+        val r = runCatching { http(modelsUrl, "GET", m.apiKey, null, anthropic, m.customHeaders) }.getOrElse { e ->
             return FetchResult(emptyList(), "网络错误（请求 $modelsUrl）：${e.message ?: "不可达 / 超时"}")
         }
         if (r.code !in 200..299) {
@@ -1178,7 +1247,7 @@ object AiModelManager {
 
         val anthropic = isAnthropic(m)
         val modelsUrl = "$base/models"
-        val models = runCatching { http(modelsUrl, "GET", m.apiKey, null, anthropic) }.getOrNull()
+        val models = runCatching { http(modelsUrl, "GET", m.apiKey, null, anthropic, m.customHeaders) }.getOrNull()
         if (models != null && models.code in 200..299) {
             // 低危：按 id 精确匹配模型列表（兼容裸数组或 {"data":[...]} 包装），
             // 避免 body.contains 撞上其它字段（如 "object":"...model..."）误报「在列表中」。
@@ -1213,7 +1282,7 @@ object AiModelManager {
                 .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", "hi")))
                 .put("max_tokens", 1).toString()
         }
-        val chat = runCatching { http(endpoint, "POST", m.apiKey, payload, anthropic) }.getOrNull()
+        val chat = runCatching { http(endpoint, "POST", m.apiKey, payload, anthropic, m.customHeaders) }.getOrNull()
         return when {
             chat == null -> "✗ 无法连接：网络不可达 / 超时 / 证书错误（GET $modelsUrl → HTTP ${models?.code ?: "—"}）"
             chat.code in 200..299 -> "✓ $proto 可达 (HTTP ${chat.code})，模型 ${m.modelId} 可用"

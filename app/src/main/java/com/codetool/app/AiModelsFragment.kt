@@ -342,6 +342,7 @@ class AiModelsFragment : Fragment() {
         val etBaseUrl = v.findViewById<TextInputEditText>(R.id.etAiBaseUrl)
         val etModel = v.findViewById<MaterialAutoCompleteTextView>(R.id.etAiModel)
         val etKey = v.findViewById<TextInputEditText>(R.id.etAiKey)
+        val etHeaders = v.findViewById<TextInputEditText>(R.id.etAiHeaders)
         val targetBtn = v.findViewById<MaterialButton>(R.id.btnAiTarget)
         val spAiApiType = v.findViewById<Spinner>(R.id.spAiApiType)
         val spAiEffort = v.findViewById<Spinner>(R.id.spAiEffort)
@@ -398,6 +399,7 @@ class AiModelsFragment : Fragment() {
             etBaseUrl.setText(it.baseUrl)
             etModel.setText(it.modelId)
             etKey.setText(it.apiKey)
+            etHeaders.setText(it.customHeaders)
         }
         val apiTypeAdapter = ArrayAdapter(
             ctx, android.R.layout.simple_spinner_item, AiModelManager.ApiType.labels.toMutableList()
@@ -454,6 +456,8 @@ class AiModelsFragment : Fragment() {
             // 保存后经 writeOpencode 写顶层 model#档位、writeMimo 写 variants。
             reasoningEffort = effortLabels.getOrNull(spAiEffort.selectedItemPosition).orEmpty()
                 .takeIf { it != "默认" } ?: "",
+            // 自定义请求头（可选，默认空）：每行一个 Name: Value；只对当前模型生效。
+            customHeaders = etHeaders.text?.toString()?.replace("\r\n", "\n")?.trim().orEmpty(),
         )
 
         var lastPos = providers.indexOfFirst { it.id == existing?.provider.orEmpty() }.coerceAtLeast(0)

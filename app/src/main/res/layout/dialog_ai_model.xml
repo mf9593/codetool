@@ -113,6 +113,26 @@
                 android:inputType="textPassword" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <!-- 自定义请求头（可选，默认空）：每行一个 Name: Value；仅当前模型生效 -->
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:hint="自定义请求头（可选，每行一个 Name: Value）"
+            app:helperText="仅对当前模型生效，不影响其他模型；如 APP-Code: APP-ac6b9e8d；留空不发送自定义请求头">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/etAiHeaders"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="72dp"
+                android:gravity="top|start"
+                android:paddingTop="12dp"
+                android:textSize="14sp"
+                android:fontFamily="monospace"
+                android:inputType="textMultiLine|textNoSuggestions"
+                android:minLines="2" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <!-- 上下文长度（可选）：部分服务商（如 xfyun）的 /models 不返回上下文长度，
              「获取能力」拿不到值时在此手动填写，保存后卡片即显示，不再显示「未知」。留空则用拉到的值。 -->
         <com.google.android.material.textfield.TextInputLayout
