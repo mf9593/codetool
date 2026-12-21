@@ -16,17 +16,10 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
-            version = "2.1.3",
-            date = "2026-12-21",
-            items = listOf(
-                "修复模型编辑弹窗「自定义请求头」输入框：默认单行高度与其它输入框一致、文字垂直居中，输入换行后自动扩展高度（最多约 6 行，超出可滚动），不再占一大块空白区域。",
-            ),
-        ),
-        Entry(
             version = "2.1.2",
             date = "2026-12-21",
             items = listOf(
-                "AI 模型编辑弹窗新增「自定义请求头（可选，每行一个 Name: Value，如 APP-Code: APP-xxxx）」，默认为空；支持填写应用码或任意自定义请求头，仅对当前模型生效，不影响同服务商其他模型。测试连接 / 获取模型列表 / 同步到 opencode 与 mimo 都按模型携带（opencode 写 providers.<id>.models.<model>.headers，mimo 写 provider.<id>.models.<model>.headers）；编辑回填、从 opencode 导入时也会合并请求头。清空并重新同步会移除已写入的请求头；删除模型后同步也会从 opencode / mimo 配置中移除该模型。",
+                "AI 模型编辑弹窗新增「自定义请求头（可选，每行一个 Name: Value，如 APP-Code: APP-xxxx）」，默认为空；支持填写应用码或任意自定义请求头，仅对当前模型生效，不影响同服务商其他模型。测试连接 / 获取模型列表 / 同步到 opencode 与 mimo 都按模型携带（opencode 写 providers.<id>.models.<model>.headers，mimo 写 provider.<id>.models.<model>.headers）；编辑回填、从 opencode 导入时也会合并请求头。输入框默认单行高度、文字垂直居中，换行自动增高（最多约 6 行后滚动）；清空并重新同步会移除已写入的请求头；删除模型后同步也会从 opencode / mimo 配置中移除该模型。",
             ),
         ),
         Entry(
