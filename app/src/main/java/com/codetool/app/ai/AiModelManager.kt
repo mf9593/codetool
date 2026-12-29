@@ -540,6 +540,31 @@ object AiModelManager {
     }
 
     /** 格式化上下文长度为可读字符串（262144 → "262K"，1048576 → "1M"），0 返回空。 */
+    /** 上下文长度常用预设档位（下拉可选，同时支持手动输入数值或带 k/m 后缀的值）。 */
+    val CONTEXT_PRESETS = listOf(
+        "64k" to 65536,
+        "128k" to 131072,
+        "256k" to 262144,
+        "512k" to 524288,
+        "1m" to 1048576,
+    )
+
+    /** 解析上下文长度输入：支持纯数字（如 131072）或 k/m 后缀（如 64k、1m，按 1024 进制换算）。 */
+    fun parseContextLengthInput(raw: String): Int? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        s.toIntOrNull()?.let { return if (it >= 0) it else null }
+        val m = Regex("^(\\d+)\\s*([kKmM])$").matchEntire(s) ?: return null
+        val base = m.groupValues[1].toLongOrNull() ?: return null
+        val mult = if (m.groupValues[2].lowercase() == "k") 1024L else 1048576L
+        val v = base * mult
+        return if (v in 0..Int.MAX_VALUE) v.toInt() else null
+    }
+
+    /** 回填显示：命中预设档位时显示档位名（如 128k），否则显示原始数值。 */
+    fun contextLengthLabel(tokens: Int): String =
+        CONTEXT_PRESETS.firstOrNull { it.second == tokens }?.first ?: tokens.toString()
+
     fun formatContextLength(tokens: Int): String = when {
         tokens >= 1000000 -> "${tokens / 1000000}M"
         tokens >= 1000 -> "${tokens / 1000}K"

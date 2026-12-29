@@ -351,10 +351,17 @@ class AiModelsFragment : Fragment() {
         val testResult = v.findViewById<MaterialTextView>(R.id.tvAiTestResult)
         val btnFetchCaps = v.findViewById<MaterialButton>(R.id.btnAiFetchCaps)
         val tvCapsResult = v.findViewById<MaterialTextView>(R.id.tvAiCapsResult)
-        val etContextLength = v.findViewById<TextInputEditText>(R.id.etAiContextLength)
-        // 编辑已有模型时回填上下文长度（>0 才填，0 表示未知留空）
+        val etContextLength = v.findViewById<MaterialAutoCompleteTextView>(R.id.etAiContextLength)
+        val ctxPresetAdapter = ArrayAdapter(
+            ctx, android.R.layout.simple_dropdown_item_1line,
+            AiModelManager.CONTEXT_PRESETS.map { it.first },
+        )
+        etContextLength.setAdapter(ctxPresetAdapter)
+        // 编辑已有模型时回填上下文长度（>0 才填，0 表示未知留空；命中预设显示 64k 等档位名）
         existing?.let { ex ->
-            if (ex.contextLength > 0) etContextLength.setText(ex.contextLength.toString())
+            if (ex.contextLength > 0) {
+                etContextLength.setText(AiModelManager.contextLengthLabel(ex.contextLength), false)
+            }
         }
 
         // 编辑历史模型时，若其 provider 已不在列表（旧数据 / 自定义项被删），
@@ -445,7 +452,7 @@ class AiModelsFragment : Fragment() {
             // 能力字段：优先用「获取能力」刚拉到的值（fetchedCaps），避免保存时用旧值覆盖掉新能力。
             // 上下文长度：手填框（etContextLength）优先——部分服务商（如 xfyun）/models 不返回该字段，
             // 用户手填后以此为准；留空则用拉到的值 / 旧值。
-            contextLength = etContextLength.text?.toString()?.trim()?.toIntOrNull()
+            contextLength = AiModelManager.parseContextLengthInput(etContextLength.text?.toString().orEmpty())
                 ?: fetchedCaps?.contextLength ?: existing?.contextLength ?: 0,
             maxOutputLength = fetchedCaps?.maxOutputLength ?: existing?.maxOutputLength ?: 0,
             supportsToolCall = fetchedCaps?.supportsToolCall ?: existing?.supportsToolCall ?: true,
