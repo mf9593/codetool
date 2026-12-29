@@ -53,6 +53,10 @@ class AiModelsFragment : Fragment() {
     private lateinit var swAiNotify: MaterialSwitch
     private lateinit var tvAiNotifyHint: MaterialTextView
 
+    private lateinit var scrollView: android.widget.ScrollView
+    private lateinit var fabTop: com.google.android.material.floatingactionbutton.FloatingActionButton
+    private var toolbarTitleRef: View? = null
+
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
     ): View {
@@ -60,6 +64,20 @@ class AiModelsFragment : Fragment() {
         statusMimo = v.findViewById(R.id.aiStatusMimo)
         statusOc = v.findViewById(R.id.aiStatusOpencode)
         modelList = v.findViewById(R.id.aiModelList)
+        scrollView = v.findViewById(R.id.aiScroll)
+        fabTop = v.findViewById(R.id.fabAiTop)
+        fabTop.imageTintList = android.content.res.ColorStateList.valueOf(
+            MaterialColors.getColor(fabTop, com.google.android.material.R.attr.colorOnPrimaryContainer)
+        )
+        fabTop.setOnClickListener { scrollView.smoothScrollTo(0, 0) }
+        scrollView.viewTreeObserver.addOnScrollChangedListener {
+            // 下滑超过约 600dp 才显示返回顶部按钮（滑到底部时必然可见）
+            val threshold = resources.displayMetrics.density * 600
+            val show = scrollView.scrollY > threshold
+            if (fabTop.isShown != show) {
+                if (show) fabTop.show() else fabTop.hide()
+            }
+        }
 
         v.findViewById<MaterialButton>(R.id.btnAiFixPath).setOnClickListener {
             // 走 runInlineScript：脚本写入临时文件再执行，终端不回显整段源码
@@ -125,6 +143,25 @@ class AiModelsFragment : Fragment() {
         refresh()
         if (::tvScheduleSummary.isInitialized) renderScheduleSummary()
         if (::swAiNotify.isInitialized) renderNotifyState()
+        // 点击顶部标题（工具栏/标题文字）返回 AI 模型页顶部；仅本页在前台时挂载，离开即还原
+        val toolbar = requireActivity().findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
+        if (toolbar != null) {
+            val toTop: (View) -> Unit = {
+                if (isAdded && ::scrollView.isInitialized) scrollView.smoothScrollTo(0, 0)
+            }
+            toolbar.setOnClickListener(toTop)
+            toolbarTitleRef = (0 until toolbar.childCount).map { toolbar.getChildAt(it) }
+                .firstOrNull { it is android.widget.TextView }
+                ?.also { it.setOnClickListener(toTop) }
+        }
+    }
+
+    override fun onPause() {
+        val toolbar = requireActivity().findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
+        toolbar?.setOnClickListener(null)
+        toolbarTitleRef?.setOnClickListener(null)
+        toolbarTitleRef = null
+        super.onPause()
     }
 
     /**
