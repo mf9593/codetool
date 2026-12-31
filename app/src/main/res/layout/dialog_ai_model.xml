@@ -143,7 +143,7 @@
             android:layout_marginTop="8dp"
             android:hint="上下文长度（可选，下拉选档位或自定义）"
             app:endIconMode="dropdown_menu"
-            app:helperText="预设 64k / 128k / 256k / 512k / 1m，选中自动填入数值，也可手填；填写后优先用此值">
+            app:helperText="预设 64K / 128K / 256K / 512K / 1M，选中自动填入数值，也可手填；填写后优先用此值">
             <com.google.android.material.textfield.MaterialAutoCompleteTextView
                 android:id="@+id/etAiContextLength"
                 android:layout_width="match_parent"

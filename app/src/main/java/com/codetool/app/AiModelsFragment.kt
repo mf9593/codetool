@@ -55,6 +55,7 @@ class AiModelsFragment : Fragment() {
 
     private lateinit var scrollView: android.widget.ScrollView
     private lateinit var fabTop: com.google.android.material.floatingactionbutton.FloatingActionButton
+    private lateinit var modelListCard: View
     private var toolbarTitleRef: View? = null
 
     override fun onCreateView(
@@ -66,6 +67,7 @@ class AiModelsFragment : Fragment() {
         modelList = v.findViewById(R.id.aiModelList)
         scrollView = v.findViewById(R.id.aiScroll)
         fabTop = v.findViewById(R.id.fabAiTop)
+        modelListCard = v.findViewById(R.id.cardAiModelList)
         fabTop.imageTintList = android.content.res.ColorStateList.valueOf(
             MaterialColors.getColor(fabTop, com.google.android.material.R.attr.colorOnPrimaryContainer)
         )
@@ -146,11 +148,21 @@ class AiModelsFragment : Fragment() {
 
     private fun bottomTolerancePx(): Int = (resources.displayMetrics.density * 8).toInt()
 
-    /** 刷新悬浮按钮方向/可见性：内容可滚动时始终显示；到底部显示向上（返回顶部），否则显示向下（到底部）。 */
+    /**
+     * 刷新悬浮按钮方向/可见性：
+     * - 滑动到「模型清单」卡片位置后才显示（短列表滚动到底部时也显示）；
+     * - 未到底部显示向下（点击滚到底部），到底部显示向上（点击返回顶部）。
+     */
     private fun updateScrollFab() {
         if (!::scrollView.isInitialized || !::fabTop.isInitialized) return
         val maxScroll = maxScrollY()
         if (maxScroll <= 0) {
+            if (fabTop.isShown) fabTop.hide()
+            return
+        }
+        val listTop = if (::modelListCard.isInitialized) modelListCard.top else 0
+        val showFrom = minOf(listTop, maxScroll)
+        if (scrollView.scrollY < showFrom) {
             if (fabTop.isShown) fabTop.hide()
             return
         }

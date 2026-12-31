@@ -80,6 +80,9 @@ object AiModelManager {
             listOf("moonshot-v1-8k", "moonshot-v1-32k", "kimi-k2-0711-preview")),
         Provider("qwen", "阿里通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1",
             listOf("qwen-plus", "qwen-turbo", "qwen-max")),
+        // 阿里云百炼 Token Plan（OpenAI 兼容协议）：与通用 DashScope 地址不同，单独内置。
+        Provider("aliyun", "阿里云", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+            listOf("deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "qwen3.8-max", "qwen3.8-flash", "glm-5.4")),
         Provider("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4",
             listOf("glm-4.6", "glm-4-flash", "glm-4-air")),
         Provider("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1",
@@ -542,11 +545,11 @@ object AiModelManager {
     /** 格式化上下文长度为可读字符串（262144 → "262K"，1048576 → "1M"），0 返回空。 */
     /** 上下文长度常用预设档位（下拉可选，同时支持手动输入数值或带 k/m 后缀的值）。 */
     val CONTEXT_PRESETS = listOf(
-        "64k" to 65536,
-        "128k" to 131072,
-        "256k" to 262144,
-        "512k" to 524288,
-        "1m" to 1048576,
+        "64K" to 65536,
+        "128K" to 131072,
+        "256K" to 262144,
+        "512K" to 524288,
+        "1M" to 1048576,
     )
 
     /** 解析上下文长度输入：支持纯数字（如 131072）或 k/m 后缀（如 64k、1m，按 1024 进制换算）。 */

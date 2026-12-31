@@ -6,7 +6,11 @@ import org.junit.Test
 
 class ContextPresetTest {
 
-    @Test fun presetValuesArePowersOfTwo() {
+    @Test fun presetValuesArePowersOfTwoWithUppercaseLabels() {
+        assertEquals(
+            listOf("64K", "128K", "256K", "512K", "1M"),
+            AiModelManager.CONTEXT_PRESETS.map { it.first },
+        )
         assertEquals(
             listOf(65536, 131072, 262144, 524288, 1048576),
             AiModelManager.CONTEXT_PRESETS.map { it.second },
