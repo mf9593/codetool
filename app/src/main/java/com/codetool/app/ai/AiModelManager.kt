@@ -1215,6 +1215,7 @@ object AiModelManager {
         )
         val maxOutputLength = pickInt(
             "." to "max_output_length",
+            "." to "max_output_tokens",
             "." to "max_completion_tokens",
             "." to "max_tokens",
             "top_provider" to "max_completion_tokens",

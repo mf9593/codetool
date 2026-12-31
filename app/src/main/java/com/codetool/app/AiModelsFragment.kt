@@ -640,9 +640,11 @@ class AiModelsFragment : Fragment() {
                     tvCapsResult.text = "✓ 连接成功，但列表中未找到模型 ${m.modelId}"
                     return@launch
                 }
+                // 服务商 /models 未返回上下文/输出长度时保留原值（不能覆盖成 0，
+                // 否则卡片会变成「未知」，之前手动填写的长度也丢了）。
                 val caps = m.copy(
-                    contextLength = matched.contextLength,
-                    maxOutputLength = matched.maxOutputLength,
+                    contextLength = matched.contextLength.takeIf { it > 0 } ?: m.contextLength,
+                    maxOutputLength = matched.maxOutputLength.takeIf { it > 0 } ?: m.maxOutputLength,
                     supportsToolCall = matched.supportsToolCall,
                     supportsReasoning = matched.supportsReasoning,
                     supportsImage = matched.supportsImage,
@@ -650,8 +652,17 @@ class AiModelsFragment : Fragment() {
                 )
                 withContext(Dispatchers.IO) { AiModelManager.upsertModel(ctx.applicationContext, caps) }
                 fetchedCaps = caps   // 缓存，保存时 readForm() 优先用它，避免旧值回退
-                val ctxLen = AiModelManager.formatContextLength(matched.contextLength)
-                tvCapsResult.text = "✓ 已更新能力：上下文 ${if (ctxLen.isEmpty()) "未知" else ctxLen} · " +
+                // 拉到新的上下文长度时同步回填输入框，保证保存时用的是最新数值
+                if (matched.contextLength > 0) {
+                    etContextLength.setText(caps.contextLength.toString(), false)
+                }
+                val ctxLen = AiModelManager.formatContextLength(caps.contextLength)
+                val ctxText = when {
+                    ctxLen.isEmpty() -> "未知（服务商未返回）"
+                    matched.contextLength > 0 -> ctxLen
+                    else -> "$ctxLen（服务商未返回，保留原值）"
+                }
+                tvCapsResult.text = "✓ 已更新能力：上下文 $ctxText · " +
                     "工具${if (matched.supportsToolCall) "✓" else "✗"} · " +
                     "推理${if (matched.supportsReasoning) "✓" else "✗"} · " +
                     "图片${if (matched.supportsImage) "✓" else "✗"}"
@@ -834,8 +845,8 @@ class AiModelsFragment : Fragment() {
                     name = fullName, modelId = fm.id,
                     enabled = found?.enabled ?: true,
                     current = found?.current ?: false,
-                    contextLength = fm.contextLength,
-                    maxOutputLength = fm.maxOutputLength,
+                    contextLength = fm.contextLength.takeIf { it > 0 } ?: (found?.contextLength ?: 0),
+                    maxOutputLength = fm.maxOutputLength.takeIf { it > 0 } ?: (found?.maxOutputLength ?: 0),
                     supportsToolCall = fm.supportsToolCall,
                     supportsReasoning = fm.supportsReasoning,
                     supportsImage = fm.supportsImage,
