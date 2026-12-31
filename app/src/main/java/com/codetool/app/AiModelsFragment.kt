@@ -69,15 +69,14 @@ class AiModelsFragment : Fragment() {
         fabTop.imageTintList = android.content.res.ColorStateList.valueOf(
             MaterialColors.getColor(fabTop, com.google.android.material.R.attr.colorOnPrimaryContainer)
         )
-        fabTop.setOnClickListener { scrollView.smoothScrollTo(0, 0) }
-        scrollView.viewTreeObserver.addOnScrollChangedListener {
-            // 下滑超过约 600dp 才显示返回顶部按钮（滑到底部时必然可见）
-            val threshold = resources.displayMetrics.density * 600
-            val show = scrollView.scrollY > threshold
-            if (fabTop.isShown != show) {
-                if (show) fabTop.show() else fabTop.hide()
-            }
+        // 悬浮按钮：未到底部时显示「向下」点击滚到底部；到底部后变「向上」点击返回顶部
+        fabTop.setOnClickListener {
+            val maxScroll = maxScrollY()
+            val atBottom = scrollView.scrollY >= maxScroll - bottomTolerancePx()
+            if (atBottom) scrollView.smoothScrollTo(0, 0) else scrollView.smoothScrollTo(0, maxScroll)
         }
+        scrollView.viewTreeObserver.addOnScrollChangedListener { updateScrollFab() }
+        scrollView.post { updateScrollFab() }
 
         v.findViewById<MaterialButton>(R.id.btnAiFixPath).setOnClickListener {
             // 走 runInlineScript：脚本写入临时文件再执行，终端不回显整段源码
@@ -136,6 +135,29 @@ class AiModelsFragment : Fragment() {
                 tools?.openTab(ToolsFragment.TAB_SCHEDULED)
             }
         return v
+    }
+
+    private fun maxScrollY(): Int {
+        if (!::scrollView.isInitialized) return 0
+        val content = scrollView.getChildAt(0) ?: return 0
+        val viewport = scrollView.height - scrollView.paddingTop - scrollView.paddingBottom
+        return (content.height - viewport).coerceAtLeast(0)
+    }
+
+    private fun bottomTolerancePx(): Int = (resources.displayMetrics.density * 8).toInt()
+
+    /** 刷新悬浮按钮方向/可见性：内容可滚动时始终显示；到底部显示向上（返回顶部），否则显示向下（到底部）。 */
+    private fun updateScrollFab() {
+        if (!::scrollView.isInitialized || !::fabTop.isInitialized) return
+        val maxScroll = maxScrollY()
+        if (maxScroll <= 0) {
+            if (fabTop.isShown) fabTop.hide()
+            return
+        }
+        val atBottom = scrollView.scrollY >= maxScroll - bottomTolerancePx()
+        fabTop.setImageResource(if (atBottom) R.drawable.ic_arrow_up else R.drawable.ic_arrow_down)
+        fabTop.contentDescription = if (atBottom) "返回顶部" else "滚动到底部"
+        if (!fabTop.isShown) fabTop.show()
     }
 
     override fun onResume() {
@@ -268,6 +290,7 @@ class AiModelsFragment : Fragment() {
                     text = "暂无模型。点「新增模型」添加，或「导入现有」从 CLI 配置读取。"
                     setPadding(0, 8, 0, 8)
                 })
+                scrollView.post { updateScrollFab() }
                 return@launch
             }
             d.list.forEach { m ->
@@ -367,6 +390,7 @@ class AiModelsFragment : Fragment() {
             modelList.addView(row)
         }
         }
+        scrollView.post { updateScrollFab() }
     }
 
     /** 新增/编辑模型弹窗：服务商下拉 + API 地址 + 测试连接。 */
@@ -388,16 +412,38 @@ class AiModelsFragment : Fragment() {
         val testResult = v.findViewById<MaterialTextView>(R.id.tvAiTestResult)
         val btnFetchCaps = v.findViewById<MaterialButton>(R.id.btnAiFetchCaps)
         val tvCapsResult = v.findViewById<MaterialTextView>(R.id.tvAiCapsResult)
+        val tilContextLength = v.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.tilAiContextLength)
         val etContextLength = v.findViewById<MaterialAutoCompleteTextView>(R.id.etAiContextLength)
-        val ctxPresetAdapter = ArrayAdapter(
-            ctx, android.R.layout.simple_dropdown_item_1line,
-            AiModelManager.CONTEXT_PRESETS.map { it.first },
+        val ctxPresetLabels = AiModelManager.CONTEXT_PRESETS.map { it.first }
+        // 每次展开前都重建 adapter，保证下拉始终列出全部预设（不受手输过滤影响）
+        fun showContextPresets() {
+            etContextLength.setAdapter(
+                ArrayAdapter(ctx, android.R.layout.simple_dropdown_item_1line, ctxPresetLabels)
+            )
+            etContextLength.threshold = 0
+            etContextLength.showDropDown()
+        }
+        etContextLength.setAdapter(
+            ArrayAdapter(ctx, android.R.layout.simple_dropdown_item_1line, ctxPresetLabels)
         )
-        etContextLength.setAdapter(ctxPresetAdapter)
-        // 编辑已有模型时回填上下文长度（>0 才填，0 表示未知留空；命中预设显示 64k 等档位名）
+        etContextLength.threshold = 0
+        etContextLength.setOnClickListener { showContextPresets() }
+        tilContextLength.setEndIconOnClickListener { showContextPresets() }
+        // 选中预设档位后输入框填数值（如 512k → 524288），而不是把 512k 文字填进去
+        etContextLength.setOnItemClickListener { _, _, position, _ ->
+            val value = AiModelManager.CONTEXT_PRESETS.getOrNull(position)?.second
+            if (value != null) {
+                etContextLength.post {
+                    etContextLength.setText(value.toString(), false)
+                    etContextLength.setSelection(etContextLength.text?.length ?: 0)
+                    etContextLength.dismissDropDown()
+                }
+            }
+        }
+        // 编辑已有模型时回填上下文长度（>0 才填，0 表示未知留空；始终显示数值）
         existing?.let { ex ->
             if (ex.contextLength > 0) {
-                etContextLength.setText(AiModelManager.contextLengthLabel(ex.contextLength), false)
+                etContextLength.setText(ex.contextLength.toString(), false)
             }
         }
 

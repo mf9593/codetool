@@ -561,10 +561,6 @@ object AiModelManager {
         return if (v in 0..Int.MAX_VALUE) v.toInt() else null
     }
 
-    /** 回填显示：命中预设档位时显示档位名（如 128k），否则显示原始数值。 */
-    fun contextLengthLabel(tokens: Int): String =
-        CONTEXT_PRESETS.firstOrNull { it.second == tokens }?.first ?: tokens.toString()
-
     fun formatContextLength(tokens: Int): String = when {
         tokens >= 1000000 -> "${tokens / 1000000}M"
         tokens >= 1000 -> "${tokens / 1000}K"

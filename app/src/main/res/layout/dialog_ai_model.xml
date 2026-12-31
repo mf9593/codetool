@@ -137,11 +137,13 @@
         <!-- 上下文长度（可选）：部分服务商（如 xfyun）的 /models 不返回上下文长度，
              「获取能力」拿不到值时在此手动填写，保存后卡片即显示，不再显示「未知」。留空则用拉到的值。 -->
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilAiContextLength"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:hint="上下文长度（可选，下拉选档位或自定义）"
-            app:helperText="预设 64k / 128k / 256k / 512k / 1m，也可手填数值；填写后优先用此值">
+            app:endIconMode="dropdown_menu"
+            app:helperText="预设 64k / 128k / 256k / 512k / 1m，选中自动填入数值，也可手填；填写后优先用此值">
             <com.google.android.material.textfield.MaterialAutoCompleteTextView
                 android:id="@+id/etAiContextLength"
                 android:layout_width="match_parent"

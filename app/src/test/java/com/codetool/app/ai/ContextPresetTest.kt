@@ -21,11 +21,8 @@ class ContextPresetTest {
         assertEquals(1048576, AiModelManager.parseContextLengthInput(" 1M "))
     }
 
-    @Test fun invalidInputReturnsNullAndLabelMapsPresets() {
+    @Test fun invalidInputReturnsNull() {
         assertNull(AiModelManager.parseContextLengthInput(""))
         assertNull(AiModelManager.parseContextLengthInput("abc"))
-        assertEquals("128k", AiModelManager.contextLengthLabel(131072))
-        assertEquals("1m", AiModelManager.contextLengthLabel(1048576))
-        assertEquals("200000", AiModelManager.contextLengthLabel(200000))
     }
 }
