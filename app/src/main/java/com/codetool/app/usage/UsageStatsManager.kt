@@ -3,6 +3,7 @@ package com.codetool.app.usage
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import com.codetool.app.ai.AiModelManager
 import com.codetool.app.runtime.RootfsManager
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +35,8 @@ object UsageStatsManager {
         val cacheReadTokens: Long,
         val cacheWriteTokens: Long,
         val cost: Double,
+        /** 展示用服务商名称：跟随 AI 模型页所选服务商的 label（如 aliyun→阿里云），未知时回退 provider id。 */
+        val providerLabel: String = "",
     ) {
         val totalTokens: Long
             get() = inputTokens + outputTokens + reasoningTokens + cacheReadTokens + cacheWriteTokens
@@ -112,7 +115,16 @@ object UsageStatsManager {
             val sorted = rows.sortedWith(
                 compareByDescending<ModelUsage> { it.totalTokens }.thenByDescending { it.steps }
             )
-            UsageSummary(source, sorted, true)
+            // 服务商显示名跟随 AI 模型页（内置 + 自定义服务商的 label），例如 qwen→阿里通义千问、aliyun→阿里云
+            val labels = runCatching {
+                AiModelManager.allProviders(appCtx).associate { it.id to it.label }
+            }.getOrDefault(emptyMap())
+            val labeled = sorted.map { m ->
+                val lbl = labels[m.provider]?.takeIf { it.isNotBlank() }
+                    ?: m.provider.ifBlank { "未知" }
+                m.copy(providerLabel = lbl)
+            }
+            UsageSummary(source, labeled, true)
         } catch (e: Exception) {
             UsageSummary(source, emptyList(), false, "查询 $cliName 用量失败：${e.message ?: e.javaClass.simpleName}")
         } finally {
@@ -275,4 +287,8 @@ object UsageStatsManager {
         kotlin.math.abs(cost) < 0.01 -> String.format(Locale.US, "\$%.4f", cost)
         else -> String.format(Locale.US, "\$%.2f", cost)
     }
+
+    /** UI 展示用：费用为 0 时明确标注「未配置价格」，避免被误认为没有显示/漏算。 */
+    fun formatCostWithHint(cost: Double): String =
+        if (cost == 0.0) "\$0.00（未配置价格）" else formatCost(cost)
 }

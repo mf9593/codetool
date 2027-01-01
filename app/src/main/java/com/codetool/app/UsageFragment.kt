@@ -225,7 +225,7 @@ class UsageFragment : Fragment() {
         tvCacheRead.text = UsageStatsManager.formatNumber(s.cacheReadTokens)
         tvCacheWrite.text = UsageStatsManager.formatNumber(s.cacheWriteTokens)
         tvCacheHit.text = UsageStatsManager.formatPercent(s.cachedInputPercent)
-        tvCost.text = UsageStatsManager.formatCost(s.cost)
+        tvCost.text = UsageStatsManager.formatCostWithHint(s.cost)
         tvSteps.text = UsageStatsManager.formatNumber(s.steps)
 
         val ctx = requireContext()
@@ -244,7 +244,7 @@ class UsageFragment : Fragment() {
                 else -> "（未知模型）"
             }
             row.findViewById<MaterialTextView>(R.id.usageModelProvider).text =
-                m.provider.ifBlank { "未知" }
+                m.providerLabel.ifBlank { m.provider.ifBlank { "未知" } }
             if (m.variant.isNotBlank()) {
                 badge.text = if (m.variant.startsWith("#")) m.variant else "#${m.variant}"
                 badge.background = badgeBg
@@ -268,7 +268,7 @@ class UsageFragment : Fragment() {
             row.findViewById<MaterialTextView>(R.id.usageModelCacheHit).text =
                 UsageStatsManager.formatPercent(m.cachedInputPercent)
             row.findViewById<MaterialTextView>(R.id.usageModelCost).text =
-                UsageStatsManager.formatCost(m.cost)
+                UsageStatsManager.formatCostWithHint(m.cost)
             row.findViewById<MaterialTextView>(R.id.usageModelSteps).text =
                 UsageStatsManager.formatNumber(m.steps.toLong())
             modelList.addView(row)

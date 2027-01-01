@@ -12,6 +12,8 @@ class UsageStatsTest {
         assertEquals("\$0.00", UsageStatsManager.formatCost(0.0))
         assertEquals("\$0.0012", UsageStatsManager.formatCost(0.0012))
         assertEquals("\$12.30", UsageStatsManager.formatCost(12.3))
+        assertEquals("\$0.00（未配置价格）", UsageStatsManager.formatCostWithHint(0.0))
+        assertEquals("\$12.30", UsageStatsManager.formatCostWithHint(12.3))
     }
 
     @Test fun modelUsageCacheHitRateAndTotals() {
