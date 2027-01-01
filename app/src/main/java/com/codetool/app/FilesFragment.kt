@@ -19,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.codetool.app.script.ScriptManager
@@ -36,6 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * 文件管理页：浏览 /sdcard/Download/codetool 下的文件，收藏快速访问，
@@ -753,14 +755,13 @@ class FilesFragment : Fragment() {
                 }
             )
             h.name.text = f.name
+            val mtime = formatMtime(f)
             val info = if (isDir) {
                 val n = f.listFiles()?.size ?: 0
-                "目录 · $n 项"
+                "目录 · $n 项 · 修改于 $mtime"
             } else {
-                val kb = f.length() / 1024.0
-                val size = if (kb < 1) "${f.length()} B" else if (kb < 1024) "%.1f KB".format(kb) else "%.1f MB".format(kb / 1024.0)
-                val mtime = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(f.lastModified()))
-                if (isApk) "安装包 · $size · $mtime" else "$size · $mtime"
+                // 列表不显示大小：大小通过长按菜单 →「属性」查看
+                if (isApk) "安装包 · 修改于 $mtime" else "修改于 $mtime"
             }
             h.info.text = info
             val fav = ScriptManager.isPathFav(ctx, f.absolutePath)
@@ -830,12 +831,100 @@ class FilesFragment : Fragment() {
                 openWithExternal(f)
             })
         }
+        // 属性：查看大小（文件精确大小；文件夹递归统计）与完整修改时间
+        box.addView(sheetRow(ctx, R.drawable.ic_info, "属性", onSurface) {
+            sheet.dismiss()
+            showProperties(f)
+        })
         box.addView(sheetRow(ctx, R.drawable.ic_delete, "删除${if (f.isDirectory) "文件夹" else "文件"}", onError) {
             sheet.dismiss()
             deleteItem(f)
         })
         sheet.setContentView(box)
         sheet.show()
+    }
+
+    /** 列表用修改时间：当年显示 MM-dd HH:mm，跨年显示 yyyy-MM-dd HH:mm。 */
+    private fun formatMtime(f: File, full: Boolean = false): String {
+        val t = f.lastModified()
+        if (t <= 0L) return "未知"
+        if (full) return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(t))
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = t }
+        val nowYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val pattern = if (cal.get(java.util.Calendar.YEAR) == nowYear) "MM-dd HH:mm" else "yyyy-MM-dd HH:mm"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(t))
+    }
+
+    private fun formatFileSize(bytes: Long): String {
+        val kb = bytes / 1024.0
+        return when {
+            bytes < 1024L -> "$bytes B"
+            kb < 1024 -> String.format(Locale.US, "%.1f KB", kb)
+            kb < 1024 * 1024 -> String.format(Locale.US, "%.2f MB", kb / 1024.0)
+            else -> String.format(Locale.US, "%.2f GB", kb / 1024.0 / 1024.0)
+        }
+    }
+
+    /** 递归统计文件夹：返回 (条目数, 文件总字节数)。须在 IO 线程调用。 */
+    private fun dirStats(f: File): Pair<Int, Long> {
+        var entries = 0
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(f)
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            val children = dir.listFiles() ?: continue
+            for (c in children) {
+                entries++
+                if (c.isDirectory) stack.add(c) else total += c.length()
+            }
+        }
+        return entries to total
+    }
+
+    /** 长按菜单 →「属性」：名称 / 路径 / 类型 / 大小 / 修改时间；文件夹大小在 IO 线程递归统计。 */
+    private fun showProperties(f: File) {
+        if (!isAdded) return
+        val ctx = requireContext()
+        val v = layoutInflater.inflate(R.layout.dialog_file_properties, null)
+        val tvName = v.findViewById<TextView>(R.id.tvPropName)
+        val tvPath = v.findViewById<TextView>(R.id.tvPropPath)
+        val tvType = v.findViewById<TextView>(R.id.tvPropType)
+        val tvSize = v.findViewById<TextView>(R.id.tvPropSize)
+        val tvMtime = v.findViewById<TextView>(R.id.tvPropMtime)
+        val isDir = f.isDirectory
+
+        tvName.text = f.name
+        tvPath.text = f.absolutePath
+        tvType.text = when {
+            isDir -> "文件夹"
+            f.name.lowercase(Locale.US).endsWith(".apk") -> "文件（APK 安装包）"
+            isTextFile(f) -> "文件（文本）"
+            else -> "文件"
+        }
+        if (isDir) {
+            tvSize.text = "计算中…"
+        } else {
+            val len = f.length()
+            tvSize.text = "${String.format(Locale.US, "%,d", len)} B（${formatFileSize(len)}）"
+        }
+        tvMtime.text = formatMtime(f, full = true)
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle("属性")
+            .setView(v)
+            .setPositiveButton("关闭", null)
+            .show()
+
+        if (isDir) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val (entries, total) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    dirStats(f)
+                }
+                if (!isAdded) return@launch
+                tvSize.text = "${entries} 项 · ${formatFileSize(total)}（${String.format(Locale.US, "%,d", total)} B）"
+            }
+        }
     }
 
     private fun sheetRow(ctx: Context, iconRes: Int, label: String, tint: Int, onClick: () -> Unit): LinearLayout {
