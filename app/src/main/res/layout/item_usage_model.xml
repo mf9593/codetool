@@ -66,6 +66,19 @@
                 android:orientation="horizontal" android:layout_marginBottom="4dp">
                 <com.google.android.material.textview.MaterialTextView
                     android:layout_width="72dp" android:layout_height="wrap_content"
+                    android:text="服务商" android:textSize="12sp"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/usageModelProvider" android:layout_width="0dp"
+                    android:layout_height="wrap_content" android:layout_weight="1"
+                    android:singleLine="true" android:ellipsize="end"
+                    android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:layout_marginBottom="4dp">
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="72dp" android:layout_height="wrap_content"
                     android:text="总 Token" android:textSize="12sp"
                     android:textColor="?attr/colorOnSurfaceVariant" />
                 <com.google.android.material.textview.MaterialTextView

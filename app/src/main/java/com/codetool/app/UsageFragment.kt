@@ -46,6 +46,7 @@ class UsageFragment : Fragment() {
     private lateinit var btnQuery: MaterialButton
     private lateinit var tvStatus: MaterialTextView
     private lateinit var cardSummary: MaterialCardView
+    private lateinit var tvCardSource: MaterialTextView
     private lateinit var tvTotal: MaterialTextView
     private lateinit var tvInput: MaterialTextView
     private lateinit var tvOutput: MaterialTextView
@@ -75,6 +76,7 @@ class UsageFragment : Fragment() {
         btnQuery = v.findViewById(R.id.btnUsageQuery)
         tvStatus = v.findViewById(R.id.tvUsageStatus)
         cardSummary = v.findViewById(R.id.cardUsageSummary)
+        tvCardSource = v.findViewById(R.id.tvUsageCardSource)
         tvTotal = v.findViewById(R.id.tvUsageTotal)
         tvInput = v.findViewById(R.id.tvUsageInput)
         tvOutput = v.findViewById(R.id.tvUsageOutput)
@@ -215,6 +217,7 @@ class UsageFragment : Fragment() {
         tvStatus.text = "$sourceLabel · $rangeText · ${s.models.size} 个模型 / " +
             "${UsageStatsManager.formatNumber(s.steps)} 步"
 
+        tvCardSource.text = sourceLabel
         tvTotal.text = UsageStatsManager.formatNumber(s.totalTokens)
         tvInput.text = UsageStatsManager.formatNumber(s.inputTokens)
         tvOutput.text = UsageStatsManager.formatNumber(s.outputTokens)
@@ -236,11 +239,12 @@ class UsageFragment : Fragment() {
             val name = row.findViewById<MaterialTextView>(R.id.usageModelName)
             val badge = row.findViewById<MaterialTextView>(R.id.usageModelVariant)
             name.text = when {
-                m.provider.isNotBlank() && m.model.isNotBlank() -> "${m.provider}/${m.model}"
                 m.model.isNotBlank() -> m.model
                 m.provider.isNotBlank() -> m.provider
                 else -> "（未知模型）"
             }
+            row.findViewById<MaterialTextView>(R.id.usageModelProvider).text =
+                m.provider.ifBlank { "未知" }
             if (m.variant.isNotBlank()) {
                 badge.text = if (m.variant.startsWith("#")) m.variant else "#${m.variant}"
                 badge.background = badgeBg

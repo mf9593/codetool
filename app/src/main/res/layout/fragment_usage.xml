@@ -32,7 +32,7 @@
                 <com.google.android.material.textview.MaterialTextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="用量查询"
+                    android:text="模型用量"
                     android:textAppearance="?attr/textAppearanceTitleMedium"
                     android:textColor="?attr/colorOnSurface" />
 
@@ -161,6 +161,19 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:orientation="vertical">
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="数据来源" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageCardSource" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
 
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:orientation="horizontal" android:layout_marginBottom="4dp">

@@ -56,7 +56,6 @@ class AiModelsFragment : Fragment() {
     private lateinit var scrollView: android.widget.ScrollView
     private lateinit var fabTop: com.google.android.material.floatingactionbutton.FloatingActionButton
     private lateinit var modelListCard: View
-    private var toolbarTitleRef: View? = null
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
@@ -177,25 +176,6 @@ class AiModelsFragment : Fragment() {
         refresh()
         if (::tvScheduleSummary.isInitialized) renderScheduleSummary()
         if (::swAiNotify.isInitialized) renderNotifyState()
-        // 点击顶部标题（工具栏/标题文字）返回 AI 模型页顶部；仅本页在前台时挂载，离开即还原
-        val toolbar = requireActivity().findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
-        if (toolbar != null) {
-            val toTop: (View) -> Unit = {
-                if (isAdded && ::scrollView.isInitialized) scrollView.smoothScrollTo(0, 0)
-            }
-            toolbar.setOnClickListener(toTop)
-            toolbarTitleRef = (0 until toolbar.childCount).map { toolbar.getChildAt(it) }
-                .firstOrNull { it is android.widget.TextView }
-                ?.also { it.setOnClickListener(toTop) }
-        }
-    }
-
-    override fun onPause() {
-        val toolbar = requireActivity().findViewById<com.google.android.material.appbar.MaterialToolbar>(R.id.toolbar)
-        toolbar?.setOnClickListener(null)
-        toolbarTitleRef?.setOnClickListener(null)
-        toolbarTitleRef = null
-        super.onPause()
     }
 
     /**
