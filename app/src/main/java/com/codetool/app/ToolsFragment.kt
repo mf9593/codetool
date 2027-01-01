@@ -12,15 +12,15 @@ import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 
 /**
- * 工具页：脚本库 / AI 模型 / 包管理 / 定时任务 / Skill / MCP / Git / 下载 / 备份 / 用量，同页 tab 切换。
+ * 工具页：脚本库 / AI 模型 / 用量 / 包管理 / 定时任务 / Skill / MCP / Git / 下载 / 备份，同页 tab 切换。
  * 内嵌 ViewPager2，十个子 tab。首页只做状态展示，管理/破坏性入口都放这里。
  */
 class ToolsFragment : Fragment() {
 
     companion object {
         const val TAB_AI_MODELS = 1
-        const val TAB_SCHEDULED = 3
-        const val TAB_USAGE = 9
+        const val TAB_USAGE = 2
+        const val TAB_SCHEDULED = 4
     }
 
     override fun onCreateView(
@@ -34,14 +34,14 @@ class ToolsFragment : Fragment() {
             tab.text = when (pos) {
                 0 -> "脚本库"
                 1 -> "AI 模型"
-                2 -> "包管理"
-                3 -> "定时任务"
-                4 -> "Skill"
-                5 -> "MCP"
-                6 -> "Git"
-                7 -> "下载"
-                8 -> "备份"
-                else -> "用量"
+                2 -> "用量"
+                3 -> "包管理"
+                4 -> "定时任务"
+                5 -> "Skill"
+                6 -> "MCP"
+                7 -> "Git"
+                8 -> "下载"
+                else -> "备份"
             }
         }.attach()
         return v
@@ -57,14 +57,14 @@ class ToolsFragment : Fragment() {
         override fun createFragment(position: Int): Fragment = when (position) {
             0 -> ScriptsFragment()
             1 -> AiModelsFragment()
-            2 -> PackagesFragment()
-            3 -> ScheduledTasksFragment()
-            4 -> SkillsFragment()
-            5 -> McpFragment()
-            6 -> GitFragment()
-            7 -> DownloadsFragment()
-            8 -> RootfsBackupFragment()
-            else -> UsageFragment()
+            2 -> UsageFragment()
+            3 -> PackagesFragment()
+            4 -> ScheduledTasksFragment()
+            5 -> SkillsFragment()
+            6 -> McpFragment()
+            7 -> GitFragment()
+            8 -> DownloadsFragment()
+            else -> RootfsBackupFragment()
         }
     }
 }
