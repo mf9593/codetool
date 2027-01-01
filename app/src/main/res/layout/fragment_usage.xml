@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/usageScroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground"
+    android:scrollbars="none"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- 查询条件 -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="?attr/colorSurfaceVariant">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="用量查询"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="?attr/colorOnSurface" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="只读统计本地 opencode / mimocode 会话记录（含子任务），不改动 CLI 数据"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="数据来源"
+                    android:textAppearance="?attr/textAppearanceLabelMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <Spinner
+                    android:id="@+id/spUsageSource"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="48dp"
+                    android:spinnerMode="dropdown" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="时间范围"
+                    android:textAppearance="?attr/textAppearanceLabelMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <Spinner
+                    android:id="@+id/spUsageRange"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="48dp"
+                    android:spinnerMode="dropdown" />
+
+                <!-- 自定义日期区间：仅时间范围选「自定义」时显示 -->
+                <LinearLayout
+                    android:id="@+id/layoutUsageCustomDates"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnUsageStart"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="40dp"
+                        android:singleLine="true"
+                        android:ellipsize="end"
+                        android:textSize="13sp"
+                        android:text="开始日期" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnUsageEnd"
+                        style="?attr/materialButtonOutlinedStyle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="12dp"
+                        android:minHeight="40dp"
+                        android:singleLine="true"
+                        android:ellipsize="end"
+                        android:textSize="13sp"
+                        android:text="结束日期" />
+                </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnUsageQuery"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:singleLine="true"
+                    android:ellipsize="end"
+                    android:text="查询" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/tvUsageStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="选择来源与时间范围后点「查询」"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- 总览 -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardUsageSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:visibility="gone"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="1dp"
+            app:strokeColor="?attr/colorSurfaceVariant">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="总览"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="?attr/colorOnSurface" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="总 Token" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageTotal" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="未缓存输入" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageInput" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="输出" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageOutput" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="推理" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageReasoning" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="缓存读取" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageCacheRead" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="缓存写入" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageCacheWrite" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="缓存命中" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageCacheHit" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal" android:layout_marginBottom="4dp">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="估算费用" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageCost" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+                        <com.google.android.material.textview.MaterialTextView
+                            android:layout_width="72dp" android:layout_height="wrap_content"
+                            android:text="调用步数" android:textSize="12sp"
+                            android:textColor="?attr/colorOnSurfaceVariant" />
+                        <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/tvUsageSteps" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1"
+                            android:singleLine="true" android:ellipsize="end"
+                            android:fontFamily="monospace"
+                            android:textSize="13sp" android:textColor="?attr/colorOnSurface" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="缓存命中 = 缓存读取 / (未缓存输入 + 缓存读取 + 缓存写入)；费用按 opencode 本地价格估算，未配置价格时为 $0.00"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- 模型明细 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tvUsageModelsTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="8dp"
+            android:layout_marginStart="4dp"
+            android:text="按模型明细"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
+            android:textColor="?attr/colorOnSurface"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/usageModelList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/tvUsageEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:gravity="center"
+            android:text="选择来源与时间范围后点「查询」"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
+</ScrollView>
